@@ -4,17 +4,12 @@ setlocal enabledelayedexpansion
 REM Windres wrapper to handle GCC as preprocessor
 REM Based on ghc-bootstrap-feedstock windres.bat
 
-REM Find the real windres.exe
-where x86_64-w64-mingw32-windres.exe 2>nul 1>nul
-if %errorlevel% == 0 (
-    set "WINDRES_CMD=x86_64-w64-mingw32-windres.exe"
-) else (
-    set "WINDRES_CMD=%BUILD_PREFIX%\Library\bin\x86_64-w64-mingw32-windres.exe"
-)
+REM This script lives next to the mingw tools, so resolve them from its own
+REM directory (BUILD_PREFIX may be in MSYS form here)
+set "WINDRES_CMD=%~dp0x86_64-w64-mingw32-windres.exe"
 
 REM Set preprocessor to GCC with appropriate flags
-REM Use absolute path since batch script may not have full PATH
-set "PREPROC_CMD=%BUILD_PREFIX%\Library\bin\x86_64-w64-mingw32-gcc.exe"
+set "PREPROC_CMD=%~dp0x86_64-w64-mingw32-gcc.exe"
 set "PREPROC_ARGS=-E -xc -DRC_INVOKED"
 
 REM Filter out --preprocessor arguments from GHC (which may be malformed)
