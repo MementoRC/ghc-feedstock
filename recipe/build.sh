@@ -272,6 +272,13 @@ mingw_system_config() {
   perl -pi -e 's#^windows-toolchain-autoconf\s*=\s*.*$#windows-toolchain-autoconf = NO#' "${config_file}"
   perl -pi -e 's#^use-system-ffi\s*=\s*.*$#use-system-ffi = YES#' "${config_file}"
   perl -pi -e 's#^intree-gmp\s*=\s*.*#intree-gmp = NO#' "${config_file}"
+  # Hadrian regenerates every settings file from this input: set windres here
+  if grep -q -i -E '^(settings-windres-command|windres)[[:space:]]*=' "${config_file}"; then
+    perl -pi -e "s#^((?:settings-windres-command|windres)\\s*=\\s*).*#\${1}${TOOLBIN}/windres.bat#" "${config_file}"
+  else
+    echo "WARNING: no windres key found in ${config_file}"
+  fi
+  grep -n -i windres "${config_file}" || true
 }
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
@@ -482,15 +489,6 @@ else
 fi
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
-else
-  # _build/stage0/bin/ghc.exe is the stage1 compiler; its libdir is _build/stage1/lib
-  pre_link_settings="${SRC_DIR_M}/_build/stage1/lib/settings"
-  if [[ -f "${pre_link_settings}" ]]; then
-    perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${pre_link_settings}"
-    grep "windres command" "${pre_link_settings}"
-  else
-    echo "stage1 settings absent before stage2 link: ${pre_link_settings}"
-  fi
 fi
 "${hadrian[@]}" stage2:exe:ghc-bin "${HADRIAN_FLAGS[@]}" --freeze1
 if is_unix; then
