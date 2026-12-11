@@ -56,12 +56,31 @@ mingw_env() {
   export MSYS2_ARG_CONV_EXCL='*'
   export CHERE_INVOKING=1
 
-  # The real environment values must be drive-letter paths, never %VAR% placeholders
-  for v in PREFIX BUILD_PREFIX SRC_DIR RECIPE_DIR; do
-    case "${!v}" in
-      *%*) echo "ERROR: ${v}='${!v}' holds an unexpanded placeholder" >&2; exit 1 ;;
-    esac
+  # The env may carry unexpanded %VAR% placeholders: rebuild the dirs from cwd
+  # (<root>/work), with the prefixes siblings at <root>/h_env and <root>/build_env.
+  if [[ "${SRC_DIR}" == *%* ]]; then
+    SRC_DIR="$(pwd)"
+  fi
+  if [[ "${PREFIX}" == *%* ]]; then
+    PREFIX="$(dirname "${SRC_DIR}")/h_env"
+  fi
+  if [[ "${BUILD_PREFIX}" == *%* ]]; then
+    BUILD_PREFIX="$(dirname "${SRC_DIR}")/build_env"
+  fi
+  export PREFIX BUILD_PREFIX SRC_DIR
+  for v in PREFIX BUILD_PREFIX SRC_DIR; do
+    echo "mingw_env: ${v}=${!v}"
   done
+  for v in PREFIX BUILD_PREFIX SRC_DIR; do
+    if [[ "${!v}" == *%* || ! -d "${!v}" ]]; then
+      echo "ERROR: mingw_env: ${v}='${!v}' is a placeholder or not a directory" >&2
+      exit 1
+    fi
+  done
+  if [[ "${RECIPE_DIR}" == *%* ]]; then
+    echo "ERROR: mingw_env: RECIPE_DIR='${RECIPE_DIR}' holds an unexpanded placeholder" >&2
+    exit 1
+  fi
 
   PREFIX_M="$(cygpath -m "${PREFIX}")"
   BUILD_PREFIX_M="$(cygpath -m "${BUILD_PREFIX}")"
