@@ -31,6 +31,7 @@ source:
         - patches/9.2/fix-windows-ucrt-environ.patch
         - patches/9.2/disable-testsuite-timeout-windows.patch
         - patches/9.2/fix-hadrian-rts-gcc15-warnings.patch
+        - patches/9.2/fix-windows-consolehandler-labelthread.patch
 
 build:
   number: 3

@@ -1,0 +1,19 @@
+From: Conda-forge <conda-forge@users.noreply.github.com>
+Subject: [PATCH] Include ThreadLabels.h in win32 ConsoleHandler.c
+
+rts/win32/ConsoleHandler.c calls labelThread() but does not include
+ThreadLabels.h, which declares it (rts/posix/Signals.c includes it).
+GCC 15 defaults to C23/gnu23 where implicit function declarations are an
+error, so the MinGW build fails with: implicit declaration of function
+'labelThread'.
+
+--- a/rts/win32/ConsoleHandler.c
++++ b/rts/win32/ConsoleHandler.c
+@@ -11,6 +11,7 @@
+ #include "RtsUtils.h"
+ #include "AsyncMIO.h"
+ #include "RtsSignals.h"
++#include "ThreadLabels.h"
+ 
+ extern int stg_InstallConsoleEvent(int action, StgStablePtr *handler);
+ 

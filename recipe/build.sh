@@ -271,15 +271,6 @@ mingw_stage0_settings() {
   grep "C compiler flags\|C++ compiler flags" "${stage0_settings}"
 }
 
-# TEMP: gcc 15 rejects 9.2.8 rts/win32/ConsoleHandler.c (labelThread undeclared); replace with a source patch
-mingw_rts_cflags() {
-  mkdir -p "${SRC_DIR}/_build"
-  cat >> "${SRC_DIR}/_build/hadrian.settings" <<'EOF'
-stage1.rts.cc.c.opts += -Wno-error=implicit-function-declaration
-stage1.*.cc.c.opts += -Wno-error=implicit-function-declaration
-EOF
-}
-
 # stage1 settings (created by stage2:exe:ghc-bin) drive the installed GHC and stage2 libs
 mingw_stage1_settings() {
   "${SRC_DIR}/_build/stage1/bin/ghc.exe" --version || echo "WARNING: stage1 ghc.exe --version failed (exit $?)"
@@ -444,9 +435,6 @@ if ! is_unix; then
   mingw_system_config
 fi
 
-if ! is_unix; then
-  mingw_rts_cflags
-fi
 "${hadrian[@]}" stage1:exe:ghc-bin "${HADRIAN_FLAGS[@]}"
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
