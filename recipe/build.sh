@@ -56,31 +56,12 @@ mingw_env() {
   export MSYS2_ARG_CONV_EXCL='*'
   export CHERE_INVOKING=1
 
-  # The env may carry unexpanded %VAR% placeholders: rebuild the dirs from cwd
-  # (<root>/work), with the prefixes siblings at <root>/h_env and <root>/build_env.
-  if [[ "${SRC_DIR}" == *%* ]]; then
-    SRC_DIR="$(pwd)"
-  fi
-  if [[ "${PREFIX}" == *%* ]]; then
-    PREFIX="$(dirname "${SRC_DIR}")/h_env"
-  fi
-  if [[ "${BUILD_PREFIX}" == *%* ]]; then
-    BUILD_PREFIX="$(dirname "${SRC_DIR}")/build_env"
-  fi
-  export PREFIX BUILD_PREFIX SRC_DIR
-  for v in PREFIX BUILD_PREFIX SRC_DIR; do
-    echo "mingw_env: ${v}=${!v}"
+  # The real environment values must be drive-letter paths, never %VAR% placeholders
+  for v in PREFIX BUILD_PREFIX SRC_DIR RECIPE_DIR; do
+    case "${!v}" in
+      *%*) echo "ERROR: ${v}='${!v}' holds an unexpanded placeholder" >&2; exit 1 ;;
+    esac
   done
-  for v in PREFIX BUILD_PREFIX SRC_DIR; do
-    if [[ "${!v}" == *%* || ! -d "${!v}" ]]; then
-      echo "ERROR: mingw_env: ${v}='${!v}' is a placeholder or not a directory" >&2
-      exit 1
-    fi
-  done
-  if [[ "${RECIPE_DIR}" == *%* ]]; then
-    echo "ERROR: mingw_env: RECIPE_DIR='${RECIPE_DIR}' holds an unexpanded placeholder" >&2
-    exit 1
-  fi
 
   PREFIX_M="$(cygpath -m "${PREFIX}")"
   BUILD_PREFIX_M="$(cygpath -m "${BUILD_PREFIX}")"
@@ -103,7 +84,7 @@ mingw_env() {
   export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/ghc-bootstrap/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
 
   export CABAL="${BUILD_PREFIX_M}/bin/cabal"
-  export CABAL_DIR="${SRC_DIR_M}/.cabal"
+  export CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
   PYTHON_M="${BUILD_PREFIX_M}/python.exe"
   export GHC="${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc.exe"
   export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
@@ -362,7 +343,11 @@ CONFIGURE_ARGS=(
 HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
 
 mkdir -p "${CABAL_DIR}" && "${CABAL}" user-config init
-if ! is_unix; then env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true; fi
+if ! is_unix; then
+  env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true
+  echo "cabal paths: CABAL_DIR=${CABAL_DIR}"
+  printf '%s\n' "${CABAL_DIR}" | od -c | head -3
+fi
 "${CABAL}" v2-update
 
 if [[ "${target_platform}" == osx-* ]]; then
