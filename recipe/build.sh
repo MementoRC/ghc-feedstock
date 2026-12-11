@@ -196,8 +196,17 @@ mingw_bootstrap() {
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
 # -j1: parallel ghc-pkg updates race on package.cache.
 mingw_hadrian() {
-  (cd "${SRC_DIR}/hadrian" && "${CABAL}" v2-build -j1 \
-    --ghc-options="-optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs" hadrian)
+  for _try in 1 2 3; do
+    (cd "${SRC_DIR}/hadrian" && "${CABAL}" v2-build -j1 \
+      --ghc-options="-optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs" hadrian) && break
+    if [ "${_try}" -lt 3 ]; then
+      echo "cabal v2-build hadrian failed (attempt ${_try}), retrying in 10s"
+      rm -rf "${SRC_DIR}/hadrian/dist-newstyle/tmp" || true
+      sleep 10
+    else
+      exit 1
+    fi
+  done
   hadrian_bin=$(find "${SRC_DIR}/hadrian/dist-newstyle" -name hadrian.exe -type f | head -1)
   test -f "${hadrian_bin}"
   hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${SRC_DIR_M}")
