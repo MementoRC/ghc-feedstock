@@ -279,6 +279,30 @@ mingw_system_config() {
     echo "WARNING: no windres key found in ${config_file}"
   fi
   grep -n -i windres "${config_file}" || true
+
+  # Hadrian regenerates the stage settings from these keys: carry the link flags here
+  # (same strings as mingw_stage1_settings, appended to the end of each key's line)
+  echo "system.config settings-/conf- keys before link flag edit:"
+  grep -n -E 'settings-|conf-' "${config_file}" || true
+  sc_link_flags="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L${STUBS_LIB_DIR} -Xlinker -L${MINGW_SYSROOT}"
+  sc_link_flags="${sc_link_flags} -Xlinker -lmoldname -Xlinker -lmingwex -Xlinker -lmingw32 -Xlinker -lchkstk_ms -Xlinker -lgcc -Xlinker -lucrt -Xlinker -lkernel32 -Xlinker -ladvapi32 -Xlinker -lmingw32_stubs"
+  sc_ld_flags="--subsystem,console --enable-auto-import --disable-dynamicbase --disable-high-entropy-va --image-base=0x10000 -L${STUBS_LIB_DIR} -L${MINGW_SYSROOT} -lmoldname -lmingwex -lmingw32 -lchkstk_ms -lgcc -lucrt -lkernel32 -ladvapi32 -lmingw32_stubs"
+  for key in settings-c-compiler-link-flags conf-gcc-linker-args-stage1 conf-gcc-linker-args-stage2; do
+    if grep -q -E "^${key}[[:space:]]*=" "${config_file}"; then
+      SC_FLAGS="${sc_link_flags}" perl -pi -e 's#^(\Q'"${key}"'\E\s*=.*?)\s*$#$1 $ENV{SC_FLAGS}\n#' "${config_file}"
+    else
+      echo "WARNING: no ${key} key found in ${config_file}"
+    fi
+  done
+  for key in settings-ld-flags conf-ld-linker-args-stage1 conf-ld-linker-args-stage2; do
+    if grep -q -E "^${key}[[:space:]]*=" "${config_file}"; then
+      SC_FLAGS="${sc_ld_flags}" perl -pi -e 's#^(\Q'"${key}"'\E\s*=.*?)\s*$#$1 $ENV{SC_FLAGS}\n#' "${config_file}"
+    else
+      echo "WARNING: no ${key} key found in ${config_file}"
+    fi
+  done
+  echo "system.config settings-/conf- keys after link flag edit:"
+  grep -n -E 'settings-|conf-' "${config_file}" || true
 }
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
