@@ -279,7 +279,8 @@ mingw_stage0_settings() {
   stage0_settings="${SRC_DIR_M}/_build/stage0/lib/settings"
   perl -pi -e "s#(C compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
   perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
-  grep "C compiler flags\|C++ compiler flags" "${stage0_settings}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${stage0_settings}"
+  grep "C compiler flags\|C++ compiler flags\|windres command" "${stage0_settings}"
 }
 
 # stage1 settings (created by stage2:exe:ghc-bin) drive the installed GHC and stage2 libs
@@ -292,6 +293,8 @@ mingw_stage1_settings() {
   ld_flags="--subsystem,console --enable-auto-import --disable-dynamicbase --disable-high-entropy-va --image-base=0x10000 -L${STUBS_LIB_DIR} -L${MINGW_SYSROOT} -lmoldname -lmingwex -lmingw32 -lchkstk_ms -lgcc -lucrt -lkernel32 -ladvapi32"
   perl -pi -e "s#(C compiler link flags\", \")#\$1${link_flags} #" "${stage1_settings}"
   perl -pi -e "s#(ld flags\", \")#\$1${ld_flags} #" "${stage1_settings}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${stage1_settings}"
+  grep "windres command" "${stage1_settings}"
 
   # touchy was built with stage0 settings (no --enable-auto-import); stage1 ghc needs a working one
   touchy_out="${SRC_DIR}/_build/stage1/lib/bin/touchy.exe"
