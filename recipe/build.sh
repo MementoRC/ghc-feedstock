@@ -111,8 +111,21 @@ mingw_env() {
   export CXXFLAGS="-I${BUILD_PREFIX_M}/Library/include ${CXXFLAGS}"
   export LDFLAGS="-L${BUILD_PREFIX_M}/Library/lib ${LDFLAGS}"
 
-  export TMP="$(cygpath -w "${TEMP}")"
-  export TMPDIR="$(cygpath -w "${TEMP}")"
+  # Windows shell-folder variables: cabal.exe (getAppUserDataDirectory) needs real
+  # Windows-form values. Keep what the runner provides, default otherwise.
+  export LC_ALL=C LANG=C
+  HOME_U="${SRC_DIR}/.home"
+  mkdir -p "${HOME_U}/AppData/Roaming" "${HOME_U}/AppData/Local/Temp"
+  export HOME="${HOME_U}"
+  export USERPROFILE="$(cygpath -w "${HOME_U}")"
+  export APPDATA="$(cygpath -w "${APPDATA:-${HOME_U}/AppData/Roaming}")"
+  export LOCALAPPDATA="$(cygpath -w "${LOCALAPPDATA:-${HOME_U}/AppData/Local}")"
+  export SYSTEMROOT="${SYSTEMROOT:-C:\\Windows}"
+  export WINDIR="${WINDIR:-${SYSTEMROOT}}"
+  export TEMP="$(cygpath -w "${TEMP:-${HOME_U}/AppData/Local/Temp}")"
+  export TMP="${TEMP}"
+  export TMPDIR="${TEMP}"
+  mkdir -p "$(cygpath -u "${APPDATA}")" "$(cygpath -u "${LOCALAPPDATA}")" "$(cygpath -u "${TEMP}")"
 
   # autoconf looks for m4 in bin
   mkdir -p "${BUILD_PREFIX}/bin"
@@ -330,6 +343,7 @@ CONFIGURE_ARGS=(
 HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
 
 mkdir -p "${CABAL_DIR}" && "${CABAL}" user-config init
+if ! is_unix; then env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true; fi
 "${CABAL}" v2-update
 
 if [[ "${target_platform}" == osx-* ]]; then
