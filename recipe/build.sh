@@ -216,7 +216,7 @@ mingw_configure() {
   for t in ADDR2LINE:addr2line AS:as CXXFILT:c++filt ELFEDIT:elfedit GPROF:gprof NM:nm OBJCOPY:objcopy OBJDUMP:objdump READELF:readelf SIZE:size STRINGS:strings STRIP:strip; do
     export "${t%%:*}=${TOOLBIN}/x86_64-w64-mingw32-${t##*:}.exe"
   done
-  export ac_cv_prog_CC="${CC}"
+  export ac_cv_prog_CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe"
   export ac_cv_prog_CXX="${CXX}"
   export ac_cv_prog_CPP="${CPP}"
   export ac_cv_prog_AR="${AR}"
@@ -225,6 +225,9 @@ mingw_configure() {
   export ac_cv_prog_RANLIB="${RANLIB}"
   export ac_cv_prog_STRIP="${STRIP}"
   export ac_cv_prog_OBJDUMP="${OBJDUMP}"
+  export ac_cv_path_CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe"
+  export ac_cv_path_CXX="${TOOLBIN}/x86_64-w64-mingw32-g++.exe"
+  export CC="${ac_cv_path_CC}" CXX="${ac_cv_path_CXX}"
 
   ./configure \
     --prefix="${PREFIX_M}" \
@@ -238,7 +241,8 @@ mingw_configure() {
     --with-gmp-includes="${PREFIX_M}/Library/include" \
     --with-gmp-libraries="${PREFIX_M}/Library/lib" \
     --with-iconv-includes="${PREFIX_M}/Library/include" \
-    --with-iconv-libraries="${PREFIX_M}/Library/lib"
+    --with-iconv-libraries="${PREFIX_M}/Library/lib" \
+    || { echo "configure failed; config.log tail:" >&2; tail -40 config.log >&2; exit 1; }
 }
 
 # Hadrian system.config
