@@ -461,13 +461,22 @@ if is_unix; then
   "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}"
 else
   # Parallel package registration can race; hadrian is incremental, so retry.
+  # Native ghc-pkg.exe needs a Windows-form path (not /d/...).
+  ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
+  _s1db="$(cygpath -m "${SRC_DIR}/_build/stage1/lib/package.conf.d")"
+  _s1recache() {
+    if [[ -x "${ghcpkg}" ]]; then
+      "${ghcpkg}" recache --package-db="${_s1db}" || true
+    fi
+  }
+  _s1recache
   for _t in 1 2 3; do
     "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}" && break
     [[ ${_t} -eq 3 ]] && exit 1
     echo "stage1:lib:ghc failed (attempt ${_t}), recache and retry"
-    if [[ -x "${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" ]]; then
-      "${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" recache --package-db="${SRC_DIR}/_build/stage1/lib/package.conf.d" || true
-    fi
+    "${ghcpkg}" --package-db="${_s1db}" list --simple-output exceptions process || true
+    ls "${SRC_DIR}/_build/stage1/lib/package.conf.d" | grep -E 'exceptions|process' || true
+    _s1recache
     sleep 5
   done
 fi
