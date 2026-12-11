@@ -253,6 +253,11 @@ mingw_system_config() {
   # Cabal mangles absolute /c/... paths into relative ones; use C:/...
   perl -pi -e 's#^([a-z-]+dir)\s*=\s*/c/#$1 = C:/#g' "${config_file}"
   perl -pi -e 's#^use-system-mingw\s*=\s*.*$#use-system-mingw = YES#' "${config_file}"
+  # hadrian copies inplace/mingw into _build on this platform; conda supplies the real toolchain
+  for d in include lib bin share; do
+    mkdir -p "${SRC_DIR}/inplace/mingw/${d}"
+    : > "${SRC_DIR}/inplace/mingw/${d}/__placeholder__"
+  done
   perl -pi -e 's#^windows-toolchain-autoconf\s*=\s*.*$#windows-toolchain-autoconf = NO#' "${config_file}"
   perl -pi -e 's#^use-system-ffi\s*=\s*.*$#use-system-ffi = YES#' "${config_file}"
   perl -pi -e 's#^intree-gmp\s*=\s*.*#intree-gmp = NO#' "${config_file}"
