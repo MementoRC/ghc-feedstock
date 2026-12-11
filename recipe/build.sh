@@ -454,7 +454,20 @@ else
 fi
 # Generate RTS headers first; hadrian 9.2 does not order them before rts C compiles
 "${hadrian[@]}" _build/stage1/lib/DerivedConstants.h _build/stage1/lib/ghcautoconf.h _build/stage1/lib/ghcplatform.h "${HADRIAN_FLAGS[@]}"
-"${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}"
+if is_unix; then
+  "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}"
+else
+  # Parallel package registration can race; hadrian is incremental, so retry.
+  for _t in 1 2 3; do
+    "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}" && break
+    [[ ${_t} -eq 3 ]] && exit 1
+    echo "stage1:lib:ghc failed (attempt ${_t}), recache and retry"
+    if [[ -x "${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" ]]; then
+      "${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" recache --package-db="${SRC_DIR}/_build/stage1/lib/package.conf.d" || true
+    fi
+    sleep 5
+  done
+fi
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
 fi
