@@ -39,6 +39,8 @@ build:
     file: build.sh
   # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
   skip:
+    # TEMP fork-only: build non-unix lane only; drop before squashing
+    - unix
     - osx and x86_64
     - ppc64le
 
