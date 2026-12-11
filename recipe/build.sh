@@ -482,6 +482,15 @@ else
 fi
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+else
+  # _build/stage0/bin/ghc.exe is the stage1 compiler; its libdir is _build/stage1/lib
+  pre_link_settings="${SRC_DIR_M}/_build/stage1/lib/settings"
+  if [[ -f "${pre_link_settings}" ]]; then
+    perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${pre_link_settings}"
+    grep "windres command" "${pre_link_settings}"
+  else
+    echo "stage1 settings absent before stage2 link: ${pre_link_settings}"
+  fi
 fi
 "${hadrian[@]}" stage2:exe:ghc-bin "${HADRIAN_FLAGS[@]}" --freeze1
 if is_unix; then
