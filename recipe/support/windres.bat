@@ -14,8 +14,8 @@ if %errorlevel% == 0 (
 
 REM Set preprocessor to GCC with appropriate flags
 REM Use absolute path since batch script may not have full PATH
-set "PREPROC_CMD=%BUILD_PREFIX%\Library\bin\x86_64-w64-mingw32-cpp.exe"
-set "PREPROC_ARGS=-E -xc-header -DRC_INVOKED"
+set "PREPROC_CMD=%BUILD_PREFIX%\Library\bin\x86_64-w64-mingw32-gcc.exe"
+set "PREPROC_ARGS=-E -xc -DRC_INVOKED"
 
 REM Filter out --preprocessor arguments from GHC (which may be malformed)
 REM and build our own preprocessor specification

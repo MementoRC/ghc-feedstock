@@ -153,6 +153,8 @@ mingw_bootstrap() {
 
   # windres wrapper
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
+  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-cpp.exe" || true
+  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-gcc.exe" || true
 
   # Bootstrap settings: conda MinGW toolchain with C:/ paths (GHC cannot exec /c/... paths)
   settings_file="${BUILD_PREFIX_M}/ghc-bootstrap/lib/settings"
