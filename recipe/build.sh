@@ -472,7 +472,11 @@ native_build_stages() {
     hadrian_run hadrian-stage2-exe-hsc2hs stage2:exe:hsc2hs --freeze1
     mingw_stage1_settings
   fi
-  hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
+  if is_unix; then
+    hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
+  else
+    mingw_build_stage2_lib
+  fi
 }
 
 native_install() {
@@ -1567,6 +1571,32 @@ mingw_recache_stage1() {
   if [[ -x "$1" ]]; then
     "$1" recache --package-db="$2" || true
   fi
+}
+
+# Staggered stage2 libs (as in the 9.4.8 recipe), recaching the stage2 package db after
+# each one: cabal-configure of stage2/compiler otherwise misses just-registered
+# exceptions/process. The final stage2:lib:ghc call is retried with a recache.
+mingw_build_stage2_lib() {
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt
+  [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
+  s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
+  for lib in ghc-prim ghc-bignum base template-haskell exceptions process ghci; do
+    hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1
+    mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+  done
+  for attempt in 1 2 3; do
+    hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1 && break
+    [[ ${attempt} -lt 3 ]] || exit 1
+    echo "stage2:lib:ghc failed (attempt ${attempt}), recache and retry"
+    "${ghcpkg}" --package-db="${s2db}" list --simple-output exceptions process || true
+    mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+    sleep 5
+  done
+}
+
+# Usage: mingw_recache_stage2 <ghc-pkg.exe> <stage2 package db, mixed form>
+mingw_recache_stage2() {
+  mingw_recache_stage1 "$@"
 }
 
 # stage1 settings (created by stage2:exe:ghc-bin) drive the installed GHC and stage2 libs
