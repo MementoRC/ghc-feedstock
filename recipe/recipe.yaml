@@ -60,6 +60,9 @@ source:
 # natively under MSYS2 bash
 build:
   number: 4
+  # TEMP: fork CI focus on win-64, drop before pushing to the PR
+  skip:
+    - target_platform != "win-64"
   script:
     interpreter: bash
     file: build.sh
