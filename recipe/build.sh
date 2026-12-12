@@ -149,6 +149,10 @@ mingw_bootstrap() {
   # UCRT timezone symbols (__imp__timezone/__imp__tzname) needed by the bootstrap time package
   ${CC} -c "${RECIPE_DIR_M}/support/mingw32_stubs.c" -o "${SRC_DIR_M}/mingw32_stubs.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libmingw32_stubs.a" "${SRC_DIR_M}/mingw32_stubs.o"
+
+  # __iob_func for the ghc link (separate lib: bootstrap libcrt_compat defines it too)
+  ${CC} -c "${RECIPE_DIR_M}/support/iob_compat.c" -o "${SRC_DIR_M}/iob_compat.o"
+  ${AR} rcs "${STUBS_LIB_DIR}/libiob_compat.a" "${SRC_DIR_M}/iob_compat.o"
   export LDFLAGS="${LDFLAGS} -lchkstk_ms"
 
   # windres wrapper
@@ -279,30 +283,6 @@ mingw_system_config() {
     echo "WARNING: no windres key found in ${config_file}"
   fi
   grep -n -i windres "${config_file}" || true
-
-  # Hadrian regenerates the stage settings from these keys: carry the link flags here
-  # (same strings as mingw_stage1_settings, appended to the end of each key's line)
-  echo "system.config settings-/conf- keys before link flag edit:"
-  grep -n -E 'settings-|conf-' "${config_file}" || true
-  sc_link_flags="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L${STUBS_LIB_DIR} -Xlinker -L${MINGW_SYSROOT}"
-  sc_link_flags="${sc_link_flags} -Xlinker -lmoldname -Xlinker -lmingwex -Xlinker -lmingw32 -Xlinker -lchkstk_ms -Xlinker -lgcc -Xlinker -lucrt -Xlinker -lkernel32 -Xlinker -ladvapi32 -Xlinker -lmingw32_stubs"
-  sc_ld_flags="--subsystem,console --enable-auto-import --disable-dynamicbase --disable-high-entropy-va --image-base=0x10000 -L${STUBS_LIB_DIR} -L${MINGW_SYSROOT} -lmoldname -lmingwex -lmingw32 -lchkstk_ms -lgcc -lucrt -lkernel32 -ladvapi32 -lmingw32_stubs"
-  for key in settings-c-compiler-link-flags conf-gcc-linker-args-stage1 conf-gcc-linker-args-stage2; do
-    if grep -q -E "^${key}[[:space:]]*=" "${config_file}"; then
-      SC_FLAGS="${sc_link_flags}" perl -pi -e 's#^(\Q'"${key}"'\E\s*=.*?)\s*$#$1 $ENV{SC_FLAGS}\n#' "${config_file}"
-    else
-      echo "WARNING: no ${key} key found in ${config_file}"
-    fi
-  done
-  for key in settings-ld-flags conf-ld-linker-args-stage1 conf-ld-linker-args-stage2; do
-    if grep -q -E "^${key}[[:space:]]*=" "${config_file}"; then
-      SC_FLAGS="${sc_ld_flags}" perl -pi -e 's#^(\Q'"${key}"'\E\s*=.*?)\s*$#$1 $ENV{SC_FLAGS}\n#' "${config_file}"
-    else
-      echo "WARNING: no ${key} key found in ${config_file}"
-    fi
-  done
-  echo "system.config settings-/conf- keys after link flag edit:"
-  grep -n -E 'settings-|conf-' "${config_file}" || true
 }
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
@@ -345,7 +325,7 @@ mingw_install() {
     echo "conda-forge provides the MinGW toolchain" > "${SRC_DIR}/_build/mingw/${d}/__placeholder__"
   done
 
-  "${hadrian[@]}" binary-dist-dir --prefix="${PREFIX_M}" "${HADRIAN_FLAGS[@]}" --freeze1 --freeze2
+  "${hadrian[@]}" binary-dist-dir --prefix="${PREFIX_M}" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1 --freeze2
   bindist_dir=$(find "${SRC_DIR}/_build/bindist" -maxdepth 1 -name "ghc-${PKG_VERSION}-*" -type d | head -1)
   test -n "${bindist_dir}"
   cp -r "${bindist_dir}"/* "${PREFIX}"/
@@ -362,6 +342,9 @@ mingw_install() {
 mingw_installed_settings() {
   settings_file_m="$(cygpath -m "${settings_file}")"
   perl -pi -e 's#((?:C compiler|C\+\+ compiler|Haskell CPP|ld|Merge objects|ar|ranlib) command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
+  cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
+  perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
   perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../../lib#' "${settings_file_m}"
   perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../../lib#' "${settings_file_m}"
 }
@@ -476,8 +459,15 @@ if [[ "${target_platform}" == osx-* ]]; then
   perl -pi -e "s#(conf-gcc-linker-args-stage[12].*?= )#\$1-Wl,-L${PREFIX}/lib -Wl,-rpath,${PREFIX}/lib #" "${system_config}"
   perl -pi -e "s#(conf-ld-linker-args-stage[12].*?= )#\$1-L${PREFIX}/lib -rpath ${PREFIX}/lib #" "${system_config}"
 fi
+S1_LINK=()
 if ! is_unix; then
   mingw_system_config
+  s1_optl="-optl-Wl,--enable-auto-import -optl-Wl,--disable-dynamicbase -optl-Wl,--disable-high-entropy-va -optl-Wl,--image-base=0x10000 -optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs -optl-liob_compat"
+  S1_LINK=(
+    "stage1.ghc-bin.ghc.link.opts += ${s1_optl}"
+    "stage1.ghc-pkg.ghc.link.opts += ${s1_optl}"
+    "stage1.hsc2hs.ghc.link.opts += ${s1_optl}"
+  )
 fi
 
 "${hadrian[@]}" stage1:exe:ghc-bin "${HADRIAN_FLAGS[@]}"
@@ -514,7 +504,11 @@ fi
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
 fi
-"${hadrian[@]}" stage2:exe:ghc-bin "${HADRIAN_FLAGS[@]}" --freeze1
+"${hadrian[@]}" stage2:exe:ghc-bin "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1
+if ! is_unix; then
+  "${hadrian[@]}" stage2:exe:ghc-pkg "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1
+  "${hadrian[@]}" stage2:exe:hsc2hs "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1
+fi
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage1/lib/settings
 else
