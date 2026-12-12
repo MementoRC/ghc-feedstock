@@ -52,7 +52,7 @@ build:
   # TEMP: CI focus on linux-64 and osx-64, drop before merge
   skip:
     - not unix
-    - target_platform not in ["linux-64", "osx-64"]
+    - target_platform not in ["linux-64"]
 
 requirements:
   build:
