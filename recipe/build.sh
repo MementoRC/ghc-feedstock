@@ -1537,6 +1537,14 @@ mingw_system_config() {
     "stage1.ghc-bin.ghc.link.opts += ${s1_optl}"
     "stage1.ghc-pkg.ghc.link.opts += ${s1_optl}"
     "stage1.hsc2hs.ghc.link.opts += ${s1_optl}"
+    # binary-dist-dir links the remaining stage1 programs; they need the same image-base/iob_compat flags
+    "stage1.runghc.ghc.link.opts += ${s1_optl}"
+    "stage1.hpc-bin.ghc.link.opts += ${s1_optl}"
+    "stage1.hp2ps.ghc.link.opts += ${s1_optl}"
+    "stage1.ghci-wrapper.ghc.link.opts += ${s1_optl}"
+    "stage1.haddock.ghc.link.opts += ${s1_optl}"
+    "stage1.iserv.ghc.link.opts += ${s1_optl}"
+    "stage1.*.ghc.link.opts += ${s1_optl}"
   )
 }
 
