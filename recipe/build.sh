@@ -395,8 +395,13 @@ native_setup_toolchain() {
     extra_ld="-L${BUILD_PREFIX}/lib -L${PREFIX}/lib -rpath ${BUILD_PREFIX}/lib -rpath ${PREFIX}/lib"
 
     # configure (9.4) probes the C++ stdlib via CXX; the activation only provides CC
-    if [[ "${CC}" == *clang ]]; then
-      export CXX="${CC}++"
+    # keep the activation's prefixed CXX; never derive a bare 'clang++' (not on PATH)
+    if [[ -z "${CXX:-}" && "${CC}" == *clang ]]; then
+      if [[ "${CC}" == */* || "${CC}" == *-*clang ]]; then
+        export CXX="${CC}++"
+      else
+        export CXX="${CONDA_TOOLCHAIN_HOST:-${arch}-conda-linux-gnu}-clang++"
+      fi
     fi
 
     export LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
