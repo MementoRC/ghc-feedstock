@@ -6,10 +6,13 @@ REM Based on ghc-bootstrap-feedstock windres.bat
 
 REM This script lives next to the mingw tools, so resolve them from its own
 REM directory (BUILD_PREFIX may be in MSYS form here)
-set "WINDRES_CMD=%~dp0windres.exe"
+REM installed as bin\ghc_windres.bat; the mingw tools live in Library\bin
+set "TOOLDIR=%~dp0"
+if not exist "%~dp0windres.exe" set "TOOLDIR=%~dp0..\Library\bin\"
+set "WINDRES_CMD=%TOOLDIR%windres.exe"
 
 REM Set preprocessor to GCC with appropriate flags
-set "PREPROC_CMD=%~dp0x86_64-w64-mingw32-gcc.exe"
+set "PREPROC_CMD=%TOOLDIR%x86_64-w64-mingw32-gcc.exe"
 set "PREPROC_CMD=%PREPROC_CMD:\=/%"
 set "PREPROC_ARGS=-E -xc -DRC_INVOKED"
 
