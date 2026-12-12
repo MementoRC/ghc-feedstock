@@ -50,6 +50,8 @@ build:
       GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
   # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64
   skip:
+    # TEMP: fork dev run, linux-ppc64le only
+    - target_platform not in ["linux-ppc64le"]
     - not unix
 
 requirements:
