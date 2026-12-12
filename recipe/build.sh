@@ -470,16 +470,16 @@ if ! is_unix; then
   )
 fi
 
-"${hadrian[@]}" stage1:exe:ghc-bin "${HADRIAN_FLAGS[@]}"
+"${hadrian[@]}" stage1:exe:ghc-bin "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}"
 if is_unix; then
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
 else
   mingw_stage0_settings
 fi
 # Generate RTS headers first; hadrian 9.2 does not order them before rts C compiles
-"${hadrian[@]}" _build/stage1/lib/DerivedConstants.h _build/stage1/lib/ghcautoconf.h _build/stage1/lib/ghcplatform.h "${HADRIAN_FLAGS[@]}"
+"${hadrian[@]}" _build/stage1/lib/DerivedConstants.h _build/stage1/lib/ghcautoconf.h _build/stage1/lib/ghcplatform.h "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}"
 if is_unix; then
-  "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}"
+  "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}"
 else
   # Parallel package registration can race; hadrian is incremental, so retry.
   # Native ghc-pkg.exe needs a Windows-form path (not /d/...).
@@ -492,7 +492,7 @@ else
   }
   _s1recache
   for _t in 1 2 3; do
-    "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}" && break
+    "${hadrian[@]}" stage1:lib:ghc "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" && break
     [[ ${_t} -eq 3 ]] && exit 1
     echo "stage1:lib:ghc failed (attempt ${_t}), recache and retry"
     "${ghcpkg}" --package-db="${_s1db}" list --simple-output exceptions process || true
@@ -514,9 +514,11 @@ if is_unix; then
 else
   mingw_stage1_settings
 fi
-"${hadrian[@]}" stage2:lib:ghc "${HADRIAN_FLAGS[@]}" --freeze1
+# hadrian re-links the stage1 exes when link.opts differ between invocations,
+# so every call must pass identical S1_LINK.
+"${hadrian[@]}" stage2:lib:ghc "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1
 if is_unix; then
-  "${hadrian[@]}" install --prefix="${PREFIX}" "${HADRIAN_FLAGS[@]}" --freeze1 --freeze2
+  "${hadrian[@]}" install --prefix="${PREFIX}" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]+"${S1_LINK[@]}"}" --freeze1 --freeze2
 else
   mingw_install
 fi
