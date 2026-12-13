@@ -1686,6 +1686,10 @@ mingw_installed_settings() {
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
+  # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
+  # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
+  # Only keep the non-library flags and force the iob stub in regardless of position.
+  MINGW_LINK_FLAGS="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/stubs -Wl,--whole-archive,\$topdir/stubs/libiob_compat.a,--no-whole-archive"
   MINGW_LINK_FLAGS="${MINGW_LINK_FLAGS}" perl -pi -e 's#(compiler link flags",\s*")#$1$ENV{MINGW_LINK_FLAGS} #' "${settings_file_m}"
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
 }

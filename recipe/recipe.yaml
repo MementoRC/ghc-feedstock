@@ -241,7 +241,7 @@ tests:
           - libiconv
       script:
         - ghc --version
-        - ghc hello.hs -o hello
+        - ghc -v hello.hs -o hello
         - hello.exe
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
