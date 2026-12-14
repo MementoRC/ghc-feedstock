@@ -134,7 +134,12 @@ run_and_log() {
 hadrian_run() {
   local phase="$1"
   shift
-  run_and_log "${phase}" "${hadrian[@]}" "$@" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]}"
+  # HADRIAN_JOBS (optional) overrides the -j of the hadrian array; the later -j wins
+  local jobs_override=()
+  if [[ -n "${HADRIAN_JOBS:-}" ]]; then
+    jobs_override=("-j${HADRIAN_JOBS}")
+  fi
+  run_and_log "${phase}" "${hadrian[@]}" "${jobs_override[@]}" "$@" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]}"
 }
 
 # Generate RTS headers first; hadrian (seen on 9.2) does not order them before rts C compiles
@@ -497,7 +502,7 @@ native_build_stages() {
     mingw_stage1_settings
   fi
   if is_unix; then
-    hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
+    build_lib_ghc_ordered stage2 --freeze1
   else
     mingw_build_stage2_lib
   fi
@@ -664,21 +669,87 @@ cross_build_hadrian() {
   locate_hadrian
 }
 
-# The osx stage1 -dynamic-too build races on .dyn_hi files; retry
-build_stage1_lib_ghc() {
+# build_boot_libs_all_ways <stageN> [extra hadrian args...]
+# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum and base up
+# front. Non-fatal: the lib:ghc step that follows decides.
+build_boot_libs_all_ways() {
+  local stage="$1"
+  shift
+  local pkg ver dir ext cabal
+  local targets=()
+  if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
+  for pkg in ghc-prim ghc-bignum base; do
+    cabal="${SRC_DIR}/libraries/${pkg}/${pkg}.cabal"
+    ver=""
+    if [[ -f "${cabal}" ]]; then
+      ver=$(grep -i -m1 '^version:' "${cabal}" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
+    fi
+    if [[ -z "${ver}" ]]; then
+      echo "WARNING: no version for ${pkg} in ${cabal}; skipping" >&2
+      continue
+    fi
+    dir="_build/${stage}/libraries/${pkg}/build"
+    targets+=(
+      "${dir}/libHS${pkg}-${ver}-inplace.a"
+      "${dir}/libHS${pkg}-${ver}-inplace_p.a"
+      "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
+    )
+  done
+  if [[ "${#targets[@]}" -eq 0 ]]; then
+    return 0
+  fi
+  if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
+    echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
+  fi
+}
+
+# dump_boot_lib_state <stageN>: diagnostics for the boot libs, to stderr
+dump_boot_lib_state() {
+  local stage="$1"
+  local root="${SRC_DIR}/_build/${stage}"
+  {
+    ls "${root}/inplace/package.conf.d" || true
+    ls "${root}"/libraries/ghc-prim/build/GHC/Tuple/Prim.* || true
+    ls "${root}"/libraries/ghc-bignum/build/GHC/Num/BigNat.* || true
+    ls "${root}"/libraries/ghc-prim/build/libHS*.a "${root}"/libraries/ghc-prim/build/libHS*.so \
+      "${root}"/libraries/ghc-prim/build/libHS*.dylib || true
+    ls "${root}"/libraries/ghc-bignum/build/libHS*.a "${root}"/libraries/ghc-bignum/build/libHS*.so \
+      "${root}"/libraries/ghc-bignum/build/libHS*.dylib || true
+  } >&2 || true
+}
+
+# build_lib_ghc_ordered <stageN> [extra hadrian args...]
+# Dependency-ordering race: hadrian may compile ghc library modules before ghc-prim,
+# ghc-bignum and base exist in every needed way (-j4); build them first, retry at -j1.
+build_lib_ghc_ordered() {
+  local stage="$1"
+  shift
   local attempt
-  if [[ "${is_cross}" == 1 ]]; then
+  if [[ "${is_cross}" == 1 && "${stage}" == stage1 ]]; then
     grep -E 'link flags|ld flags' "${SRC_DIR}/_build/stage0/lib/settings" >&2 || true
   fi
+  build_boot_libs_all_ways "${stage}" "$@"
   for attempt in 1 2 3; do
-    if hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc; then
+    if [[ ${attempt} -gt 1 ]]; then
+      export HADRIAN_JOBS=1
+    fi
+    if hadrian_run "hadrian-${stage}-lib-ghc-attempt${attempt}" "${stage}:lib:ghc" "$@"; then
+      unset HADRIAN_JOBS
       break
     fi
-    if [[ "${is_cross}" == 1 ]]; then
+    unset HADRIAN_JOBS
+    if [[ "${is_cross}" == 1 && "${stage}" == stage1 ]]; then
       grep -E 'library-dirs|extra-libraries' "${SRC_DIR}"/_build/stage1/lib/package.conf.d/{base,ghc-bignum}-*.conf >&2 || true
+    fi
+    if [[ ${attempt} -eq 1 ]]; then
+      dump_boot_lib_state "${stage}"
     fi
     [[ ${attempt} -lt 3 ]]
   done
+}
+
+build_stage1_lib_ghc() {
+  build_lib_ghc_ordered stage1
 }
 
 cross_build_stages() {
