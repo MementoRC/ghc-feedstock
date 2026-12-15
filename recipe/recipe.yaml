@@ -234,6 +234,27 @@ tests:
         - ghc hello_lhs.lhs -o hello_lhs
         - hello_lhs.exe
 
+  # win-64 diagnostics for the RTS linker failing on Template Haskell, then the reproducer
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - th_win.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - 'dir /b "%PREFIX%\Library\x86_64-w64-mingw32\sysroot\usr\lib" | findstr /i "ucrt mingw32 mingwex ssp msvcrt" || ver >nul'
+        - 'dir /b "%BUILD_PREFIX%\Library\x86_64-w64-mingw32\sysroot\usr\lib" | findstr /i "ucrt mingw32 mingwex ssp msvcrt" || ver >nul'
+        - 'ghc --info | findstr /i /C:"ld flags" /C:"C compiler link flags" /C:"C compiler flags" /C:"Library dirs" || ver >nul'
+        - call ghc-pkg field base extra-libraries || ver >nul
+        - call ghc-pkg field base library-dirs || ver >nul
+        - call ghc-pkg field rts extra-libraries || ver >nul
+        - call ghc-pkg field rts library-dirs || ver >nul
+        - ghc -v3 th_win.hs -o th_win
+        - th_win.exe
+
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
   # (globs do not follow symlinks: check the real settings path)
