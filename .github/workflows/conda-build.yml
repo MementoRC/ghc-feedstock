@@ -22,34 +22,11 @@ jobs:
       max-parallel: 50
       matrix:
         include:
-          - CONFIG: linux_64_
-            DOCKER_IMAGE: quay.io/condaforge/linux-anvil-x86_64:alma10
-            STORE_BUILD_ARTIFACTS: False
-            UPLOAD_PACKAGES: True
-            build_workspace_dir: build_artifacts
-            docker_run_args: 
-            free_disk_space: skip
-            os: ubuntu
-            pagefile_size: 0
-            resize_partitions: False
-            runs_on: ['ubuntu-latest']
-            tools_install_dir: ~/miniforge3
-          - CONFIG: linux_aarch64_
-            DOCKER_IMAGE: quay.io/condaforge/linux-anvil-aarch64:alma10
-            STORE_BUILD_ARTIFACTS: False
-            UPLOAD_PACKAGES: True
-            build_workspace_dir: build_artifacts
-            docker_run_args: 
-            free_disk_space: skip
-            os: ubuntu
-            pagefile_size: 0
-            resize_partitions: False
-            runs_on: ['ubuntu-24.04-arm']
-            tools_install_dir: ~/miniforge3
+          # FORK-RUN: win_64, linux_ppc64le, osx_64 only; no upload
           - CONFIG: linux_ppc64le_
             DOCKER_IMAGE: quay.io/condaforge/linux-anvil-x86_64:alma10
             STORE_BUILD_ARTIFACTS: False
-            UPLOAD_PACKAGES: True
+            UPLOAD_PACKAGES: False
             build_workspace_dir: build_artifacts
             docker_run_args: 
             free_disk_space: skip
@@ -58,9 +35,20 @@ jobs:
             resize_partitions: False
             runs_on: ['ubuntu-latest']
             tools_install_dir: ~/miniforge3
+          - CONFIG: osx_64_
+            STORE_BUILD_ARTIFACTS: False
+            UPLOAD_PACKAGES: False
+            build_workspace_dir: ~/miniforge3/conda-bld
+            docker_run_args:
+            free_disk_space: skip
+            os: macos
+            pagefile_size: 0
+            resize_partitions: False
+            runs_on: ['macos-15']
+            tools_install_dir: ~/miniforge3
           - CONFIG: win_64_
             STORE_BUILD_ARTIFACTS: False
-            UPLOAD_PACKAGES: True
+            UPLOAD_PACKAGES: False
             build_platform: win-64
             build_workspace_dir: D:\\bld\\
             docker_run_args: 
@@ -136,6 +124,7 @@ jobs:
         export FEEDSTOCK_NAME="$(basename $GITHUB_REPOSITORY)"
         export GIT_BRANCH="${GITHUB_REF_NAME}"
         export MINIFORGE_HOME="${MINIFORGE_HOME/#~/${HOME}}"
+        export OSX_FORCE_SDK_DOWNLOAD="1"
         export flow_run_id="github_$GITHUB_RUN_ID"
         export remote_url="https://github.com/$GITHUB_REPOSITORY"
         export sha="$GITHUB_SHA"
