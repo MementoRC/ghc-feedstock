@@ -645,6 +645,19 @@ cross_patch_system_config() {
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=).*#\$1 ${stage0_cflags}#" "${system_config}"
     # Target libraries in PREFIX must not reach the stage0 link
     perl -pi -e 's#^((ffi|iconv)-lib-dir[ \t]*=).*#$1#' "${system_config}"
+    # 9.10 hadrian reads the stage0 C flags from default.host.target, where configure put
+    # the TARGET triple; stage0 must compile for the build triple
+    local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
+    if [[ -f "${host_target_file}" ]]; then
+      echo "default.host.target --target= before:"
+      grep -n -- '--target=' "${host_target_file}" || true
+      perl -pi -e 's#--target=x86_64-apple-darwin[0-9.]*#'"${stage0_cflags}"'#g' "${host_target_file}"
+      echo "default.host.target --target= after:"
+      grep -n -- '--target=' "${host_target_file}" || true
+    else
+      echo "default.host.target is MISSING: ${host_target_file}"
+      ls "${SRC_DIR}/hadrian/cfg/" || true
+    fi
   else
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 ${stage0_cflags}#" "${system_config}"
   fi
