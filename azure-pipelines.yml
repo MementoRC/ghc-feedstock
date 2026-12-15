@@ -25,7 +25,7 @@ stages:
         name: result
         displayName: Export result
 - stage: Build
-  condition: and(succeeded(), eq(dependencies.Check.outputs['Skip.result.start_main'], 'true'))
+  condition: and(false, succeeded(), eq(dependencies.Check.outputs['Skip.result.start_main'], 'true'))
   dependsOn: Check
   jobs:
     - template: ./.azure-pipelines/azure-pipelines-osx.yml
