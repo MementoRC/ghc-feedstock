@@ -1,0 +1,78 @@
+name: win-cross-probe
+
+# Wine-free GHC 9.2.8 -> win-64 cross probe (zig sysroot mode). Stops after stage1 lib configure.
+on:
+  workflow_dispatch:
+  push:
+    branches: [probe/win-cross]
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+    defaults:
+      run:
+        shell: bash
+    env:
+      HJ: "4"
+      P: .github/win-cross-probe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          init-shell: none
+          cache-environment: false
+
+      - name: Assert no wine
+        run: bash "$P/01-assert-no-wine.sh"
+
+      - name: Create build and win-64 prefixes
+        run: bash "$P/10-envs.sh"
+
+      - name: Fetch, extract, patch GHC 9.2.8
+        run: bash "$P/20-src.sh"
+
+      - name: Generate CC wrappers and stubs
+        run: bash "$P/30-wrappers.sh"
+
+      - name: Assert sysroot mode engaged
+        run: bash "$P/31-assert-sysroot.sh"
+
+      - name: Native configure (config.stage0.h)
+        run: bash "$P/40-nativecfg.sh"
+
+      - name: Cross top-level configure
+        run: bash "$P/50-configure.sh"
+
+      - name: Assert top-level configure was cross
+        run: bash "$P/51-assert-top-cross.sh"
+
+      - name: post-configure.sh
+        run: bash "$P/60-post-configure.sh"
+
+      - name: Build hadrian
+        run: bash "$P/70-hadrian.sh"
+
+      - name: Configure stage1 libs (no build)
+        run: bash "$P/80-stage1-lib-configure.sh"
+
+      - name: Assert stage1 lib configures were cross
+        run: bash "$P/81-assert-lib-cross.sh"
+
+      - name: Collect logs
+        if: failure()
+        run: bash "$P/90-collect-logs.sh"
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/probe-logs
+          if-no-files-found: warn
