@@ -6,9 +6,9 @@
  #include <string.h>
 +#include <stdlib.h>
  #include "Error.h"
-
+ 
 -extern void* malloc();
-
+ 
  char*
  Basename(char *name)
 @@ -89,7 +89,6 @@
@@ -16,6 +16,6 @@
  {
      void *r;
 -    extern void *realloc();
-
+ 
      r = realloc(p, n);
      if (!r) {

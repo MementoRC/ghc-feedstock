@@ -2,7 +2,7 @@
 +++ b/rts/rts.cabal.in
 @@ -148,8 +148,13 @@ library
         cpp-options: -DNOSMP
-
+ 
      include-dirs: build ../includes includes
 -                  includes/dist-derivedconstants/header @FFIIncludeDir@
 -                  @LibdwIncludeDir@

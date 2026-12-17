@@ -17,13 +17,13 @@ index 91b204d..a395eee 100644
 +++ b/hadrian/cabal.project
 @@ -1,9 +1,24 @@
  packages: ./
-
+ 
  -- This essentially freezes the build plan for hadrian
 -index-state: 2022-01-22T11:45:54Z
 +-- Updated index-state to get packages compatible with base-4.18
 +-- (needed when using newer ghc-bootstrap)
 +index-state: 2024-01-01T00:00:00Z
-
+ 
  -- N.B. Compile with -O0 since this is not a performance-critical executable
  -- and the Cabal takes nearly twice as long to build with -O1. See #16817.
  package Cabal

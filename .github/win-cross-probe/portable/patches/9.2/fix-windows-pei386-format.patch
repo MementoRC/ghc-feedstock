@@ -18,5 +18,5 @@
 -                getAlignedValue (section.size, section)
 +                (unsigned long long) getAlignedValue (section.size, section)
                );
-
+ 
        noRelocs = section.info->noRelocs;
