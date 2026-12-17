@@ -10,7 +10,7 @@ specs=(
   binutils_impl_win-64 file pkgconf gmp libffi libiconv ncurses curl
 )
 case "$(uname -s)" in
-  Linux) specs+=(gcc_linux-64 gxx_linux-64 clang_linux-64 clangxx_linux-64 binutils) ;;
+  Linux) specs+=("gcc_$ZPLAT" "gxx_$ZPLAT" "clang_$ZPLAT" "clangxx_$ZPLAT" binutils) ;;
   # UNVERIFIED: osx-arm64 builds of binutils_impl_win-64 exist on conda-forge
   Darwin) specs+=(clang_osx-arm64 clangxx_osx-arm64) ;;
 esac

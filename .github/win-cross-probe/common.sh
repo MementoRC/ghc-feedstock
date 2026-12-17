@@ -21,9 +21,16 @@ CP="$BP"
 
 case "$(uname -s)" in
   Linux)
-    ZPLAT=linux-64
-    NPFX=x86_64-conda-linux-gnu-
-    BUILD_TRIPLE=x86_64-unknown-linux-gnu ;;
+    case "$(uname -m)" in
+      aarch64)
+        ZPLAT=linux-aarch64
+        NPFX=aarch64-conda-linux-gnu-
+        BUILD_TRIPLE=aarch64-unknown-linux-gnu ;;
+      *)
+        ZPLAT=linux-64
+        NPFX=x86_64-conda-linux-gnu-
+        BUILD_TRIPLE=x86_64-unknown-linux-gnu ;;
+    esac ;;
   Darwin)
     ZPLAT=osx-arm64
     # UNVERIFIED: conda-forge osx-arm64 compiler triple prefix

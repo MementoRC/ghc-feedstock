@@ -8,8 +8,12 @@ on:
 
 jobs:
   probe:
-    name: probe (macos-15)
-    runs-on: macos-15
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04-arm]
     timeout-minutes: 90
     defaults:
       run:
@@ -69,6 +73,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: probe-logs-macos-15
+          name: probe-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/probe-logs
           if-no-files-found: warn
