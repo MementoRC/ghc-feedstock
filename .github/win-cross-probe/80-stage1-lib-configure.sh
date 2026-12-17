@@ -15,7 +15,7 @@ ld_args="$(sc_get conf-gcc-linker-args-stage1)"
 cpp_args="$(sc_get conf-cpp-args-stage1)"
 echo "lib configure: CC=$cc CFLAGS=$cc_args"
 
-# Run each package configure as Cabal does: cross_compiling=yes, --host only, no --build.
+# Run each package configure as Cabal does: cross_compiling=yes, --host plus --build=$BUILD_TRIPLE.
 rm -rf "$WORK/libcfg"
 for p in "${PROBE_LIBS[@]}"; do
   src="$SRC/libraries/$p"
@@ -29,7 +29,7 @@ for p in "${PROBE_LIBS[@]}"; do
       "CFLAGS=$cc_args -I$SRC/_build/stage1/lib -iquote $src -I$SRC/includes" \
       "LDFLAGS=$ld_args" "CPPFLAGS=$cpp_args -I$SRC/_build/stage1/lib" \
       --host=x86_64-w64-mingw32 --with-cc="$cc" --quiet --disable-option-checking \
-      CC="$cc" --host=x86_64-windows --build=x86_64-unknown-linux-gnu)
+      CC="$cc" --host=x86_64-windows --build="$BUILD_TRIPLE")
   }
   if ! run_cfg "$src/configure" > "$LOGS/libcfg-$p.log" 2>&1; then
     echo "out-of-tree configure failed for $p; retrying from a copy"

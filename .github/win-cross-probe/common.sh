@@ -23,12 +23,12 @@ case "$(uname -s)" in
   Linux)
     ZPLAT=linux-64
     NPFX=x86_64-conda-linux-gnu-
-    NATIVE_TRIPLE=x86_64-unknown-linux-gnu ;;
+    BUILD_TRIPLE=x86_64-unknown-linux-gnu ;;
   Darwin)
     ZPLAT=osx-arm64
     # UNVERIFIED: conda-forge osx-arm64 compiler triple prefix
     NPFX=arm64-apple-darwin20.0.0-
-    NATIVE_TRIPLE=aarch64-apple-darwin ;;
+    BUILD_TRIPLE=aarch64-apple-darwin ;;
   *) echo "unsupported OS"; exit 1 ;;
 esac
 
@@ -67,7 +67,7 @@ hrun() {
   echo "---- hadrian [$tag] $* ($(date +%T))"
   cross_compiling=yes "$HADRIAN" -j"$HJ" --directory "$SRC" "$@" \
     --flavour=quickest --docs=none --progress-info=none \
-    '*.*.cabal.configure.opts += --configure-option=--build=x86_64-unknown-linux-gnu' \
+    '*.*.cabal.configure.opts += --configure-option=--build='"$BUILD_TRIPLE" \
     2>&1 | tee -a "$LOGS/hadrian-$tag.log"
 }
 

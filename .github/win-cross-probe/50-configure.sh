@@ -16,7 +16,7 @@ export ac_cv_lib_ffi_ffi_call=yes ac_cv_use_system_libffi=yes UseSystemFfi=YES
 
 wl="$WINHOST/Library"
 args=(--prefix="$WORK/prefix"
-  --build="$NATIVE_TRIPLE" --host="$NATIVE_TRIPLE" --target="$T"
+  --build="$BUILD_TRIPLE" --host="$BUILD_TRIPLE" --target="$T"
   --with-intree-gmp=no --with-system-libffi=yes
   --with-curses-includes="$CP/include" --with-curses-libraries="$CP/lib"
   --with-ffi-includes="$wl/include" --with-ffi-libraries="$wl/lib"
