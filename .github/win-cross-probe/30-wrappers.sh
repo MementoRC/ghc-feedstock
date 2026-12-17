@@ -60,7 +60,7 @@ EOF
 chmod +x "$BIN"/*
 
 for s in chkstk_ms mingw32_stubs iob_compat; do
-  "$BIN/$T-gcc" -c "$RECIPE/support/$s.c" -o "$STUBS/$s.o"
+  "$BIN/$T-gcc" -c "$PROBE/portable/support/$s.c" -o "$STUBS/$s.o"
   rm -f "$STUBS/lib$s.a"
   "$BIN/$T-ar" rcs "$STUBS/lib$s.a" "$STUBS/$s.o"
 done
