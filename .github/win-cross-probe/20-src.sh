@@ -35,7 +35,7 @@ tar -xJf "$f" -C "$SRCROOT"
 cd "$SRC"
 for p in "${PATCHES[@]}"; do
   echo "== patch $p"
-  patch -p1 --no-backup-if-mismatch -i "$RECIPE/$p" || { echo "PATCH FAILED: $p"; exit 1; }
+  patch -p1 --no-backup-if-mismatch -i "$PROBE/portable/$p" || { echo "PATCH FAILED: $p"; exit 1; }
 done
 echo "== portable ghc-9.2.8-win-cross-src.patch"
 patch -p1 --no-backup-if-mismatch -i "$PROBE/portable/ghc-9.2.8-win-cross-src.patch"
