@@ -8,8 +8,8 @@ on:
 
 jobs:
   probe:
-    name: probe (macos-14)
-    runs-on: macos-14
+    name: probe (macos-15)
+    runs-on: macos-15
     timeout-minutes: 90
     defaults:
       run:
@@ -69,6 +69,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: probe-logs-macos-14
+          name: probe-logs-macos-15
           path: ${{ runner.temp }}/probe-logs
           if-no-files-found: warn
