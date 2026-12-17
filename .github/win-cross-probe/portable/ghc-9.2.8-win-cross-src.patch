@@ -1,0 +1,194 @@
+diff -ruN '--exclude=autom4te.cache' a/hadrian/src/Packages.hs b/hadrian/src/Packages.hs
+--- a/hadrian/src/Packages.hs	2000-01-01 00:00:00.000000000 +0000
++++ b/hadrian/src/Packages.hs	2000-01-01 00:00:00.000000000 +0000
+@@ -168,7 +168,9 @@
+     path <- if package `elem` [iserv, touchy, unlit]
+               then stageLibPath stage <&> (-/- "bin")
+               else stageBinPath stage
+-    return $ path -/- name <.> exe
++    tgtWin <- anyTargetOs ["mingw32"]  -- win-cross: target exe extension
++    let ext = if stage >= Stage1 && tgtWin then "exe" else exe
++    return $ path -/- name <.> ext
+
+ -- TODO: Move @timeout@ to the @util@ directory and build in a more standard
+ -- location like other programs used only by the testsuite.
+diff -ruN '--exclude=autom4te.cache' a/hadrian/src/Rules/Generate.hs b/hadrian/src/Rules/Generate.hs
+--- a/hadrian/src/Rules/Generate.hs	2000-01-01 00:00:00.000000000 +0000
++++ b/hadrian/src/Rules/Generate.hs	2000-01-01 00:00:00.000000000 +0000
+@@ -191,10 +191,12 @@
+             prefix -/- constantsFile %> \file -> do
+                 -- N.B. deriveConstants needs to compile programs which #include
+                 -- PosixSource.h, which #include's ghcplatform.h. Fixes #18290.
++                -- win-cross: deriveConstants target headers
++                let hpfx = root -/- stageString (if stage == Stage0 then Stage1 else stage) -/- "lib"
+                 need
+-                    [ prefix -/- "ghcplatform.h"
+-                    , prefix -/- "ghcautoconf.h"
+-                    , prefix -/- "ghcversion.h"
++                    [ hpfx -/- "ghcplatform.h"
++                    , hpfx -/- "ghcautoconf.h"
++                    , hpfx -/- "ghcversion.h"
+                     ]
+                 withTempDir $ \dir -> build $
+                     target (rtsContext stage) DeriveConstants [] [file, dir]
+@@ -398,7 +400,12 @@
+ generateGhcAutoconfH :: Expr String
+ generateGhcAutoconfH = do
+     trackGenerateHs
+-    configHContents  <- expr $ map undefinePackage <$> readFileLines configH
++    -- win-cross: stage0 native config
++    stg <- getStage
++    useS0 <- expr $ if stg == Stage0 then doesFileExist "mk/config.stage0.h" else return False
++    let cfgFile = if useS0 then "mk/config.stage0.h" else configH
++    expr $ need [cfgFile]
++    configHContents  <- expr $ map undefinePackage <$> readFileLines cfgFile
+     return . unlines $
+         [ "#if !defined(__GHCAUTOCONF_H__)"
+         , "#define __GHCAUTOCONF_H__" ]
+diff -ruN '--exclude=autom4te.cache' a/hadrian/src/Rules/Program.hs b/hadrian/src/Rules/Program.hs
+--- a/hadrian/src/Rules/Program.hs	2000-01-01 00:00:00.000000000 +0000
++++ b/hadrian/src/Rules/Program.hs	2000-01-01 00:00:00.000000000 +0000
+@@ -8,7 +8,7 @@
+ import Expression hiding (stage, way)
+ import Oracles.Flag
+ import Oracles.ModuleFiles
+-import Oracles.Setting (topDirectory)
++import Oracles.Setting (topDirectory, anyTargetOs)  -- win-cross: target exe extension
+ import Packages
+ import Settings
+ import Settings.Default
+@@ -69,7 +69,8 @@
+         else [ ctx ]
+     forM allCtxs $ \ctx -> do
+       name <- programName ctx
+-      return (name <.> exe, ctx)
++      tgtWin <- anyTargetOs ["mingw32"]  -- win-cross: target exe extension
++      return (name <.> (if stage >= Stage1 && tgtWin then "exe" else exe), ctx)
+
+ lookupProgramContext :: FilePath -> [(FilePath, Context)] -> Maybe Context
+ lookupProgramContext wholePath progs = lookup (takeFileName wholePath) progs
+diff -ruN '--exclude=autom4te.cache' a/hadrian/src/Settings/Builders/DeriveConstants.hs b/hadrian/src/Settings/Builders/DeriveConstants.hs
+--- a/hadrian/src/Settings/Builders/DeriveConstants.hs	2000-01-01 00:00:00.000000000 +0000
++++ b/hadrian/src/Settings/Builders/DeriveConstants.hs	2000-01-01 00:00:00.000000000 +0000
+@@ -36,7 +36,7 @@
+ includeCcArgs :: Args
+ includeCcArgs = do
+     stage <- getStage
+-    libPath <- expr $ stageLibPath stage
++    libPath <- expr $ stageLibPath (if stage == Stage0 then Stage1 else stage)  -- win-cross: deriveConstants target headers
+     mconcat [ cArgs
+             , cWarnings
+             , getSettingList $ ConfCcArgs Stage1
+diff -ruN '--exclude=autom4te.cache' a/hadrian/src/Settings/Default.hs b/hadrian/src/Settings/Default.hs
+--- a/hadrian/src/Settings/Default.hs	2000-01-01 00:00:00.000000000 +0000
++++ b/hadrian/src/Settings/Default.hs	2000-01-01 00:00:00.000000000 +0000
+@@ -22,6 +22,7 @@
+ import Expression
+ import Flavour
+ import Oracles.Flag
++import Oracles.Setting (anyTargetOs)  -- win-cross: target-os package selection
+ import Packages
+ import Settings.Builders.Alex
+ import Settings.Builders.DeriveConstants
+@@ -95,6 +96,7 @@
+ stage1Packages = do
+     libraries0 <- filter isLibrary <$> stage0Packages
+     cross      <- flag CrossCompiling
++    tgtWin     <- anyTargetOs ["mingw32"]  -- win-cross: target-os package selection
+     return $ libraries0 -- Build all Stage0 libraries in Stage1
+           ++ [ array
+               , base
+@@ -129,8 +131,8 @@
+           ++ [ touchy   | windowsHost                ]
+              -- See Note [Hadrian's ghci-wrapper package]
+           ++ [ ghciWrapper | windowsHost             ]
+-          ++ [ unix     | not windowsHost            ]
+-          ++ [ win32    | windowsHost                ]
++          ++ [ unix     | not tgtWin                 ]
++          ++ [ win32    | tgtWin                     ]
+
+ -- | Packages built in 'Stage2' by default. You can change this in "UserSettings".
+ stage2Packages :: Action [Package]
+diff -ruN '--exclude=autom4te.cache' a/libraries/base/configure b/libraries/base/configure
+--- a/libraries/base/configure	2000-01-01 00:00:00.000000000 +0000
++++ b/libraries/base/configure	2000-01-01 00:00:00.000000000 +0000
+@@ -3857,7 +3857,7 @@
+ { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for WINDOWS platform" >&5
+ printf %s "checking for WINDOWS platform... " >&6; }
+ case $host_alias in
+-    *mingw32*|*mingw64*|*cygwin*|*msys*)
++    *mingw32*|*mingw64*|*cygwin*|*msys*|*windows*)
+         WINDOWS=YES;;
+     *)
+         WINDOWS=NO;;
+diff -ruN '--exclude=autom4te.cache' a/libraries/base/configure.ac b/libraries/base/configure.ac
+--- a/libraries/base/configure.ac	2000-01-01 00:00:00.000000000 +0000
++++ b/libraries/base/configure.ac	2000-01-01 00:00:00.000000000 +0000
+@@ -12,7 +12,7 @@
+
+ AC_MSG_CHECKING(for WINDOWS platform)
+ case $host_alias in
+-    *mingw32*|*mingw64*|*cygwin*|*msys*)
++    *mingw32*|*mingw64*|*cygwin*|*msys*|*windows*)
+         WINDOWS=YES;;
+     *)
+         WINDOWS=NO;;
+diff -ruN '--exclude=autom4te.cache' a/rts/linker/PEi386.c b/rts/linker/PEi386.c
+--- a/rts/linker/PEi386.c	2000-01-01 00:00:00.000000000 +0000
++++ b/rts/linker/PEi386.c	2000-01-01 00:00:00.000000000 +0000
+@@ -2123,6 +2123,18 @@
+  * Debugging operations.
+  */
+
++/* win-cross: hoisted nested comp for clang */
++typedef struct _SymX { SymbolName* name; uintptr_t loc; } SymX;
++
++static int pei386_symx_comp (const void * elem1, const void * elem2)
++{
++    SymX f = *((SymX*)elem1);
++    SymX s = *((SymX*)elem2);
++    if (f.loc > s.loc) return  1;
++    if (f.loc < s.loc) return -1;
++    return 0;
++}
++
+ pathchar*
+ resolveSymbolAddr_PEi386 (pathchar* buffer, int size,
+                           SymbolAddr* symbol, uintptr_t* top ){
+@@ -2248,7 +2260,6 @@
+     else if (obj)
+     {
+       /* Try to calculate from information inside the rts.  */
+-      typedef struct _SymX { SymbolName* name; uintptr_t loc; } SymX;
+       SymX* locs = stgCallocBytes (sizeof(SymX), obj->n_symbols,
+                                    "resolveSymbolAddr");
+       int blanks = 0;
+@@ -2268,15 +2279,7 @@
+               locs[i] = sx;
+           }
+       }
+-      int comp (const void * elem1, const void * elem2)
+-      {
+-          SymX f = *((SymX*)elem1);
+-          SymX s = *((SymX*)elem2);
+-          if (f.loc > s.loc) return  1;
+-          if (f.loc < s.loc) return -1;
+-          return 0;
+-      }
+-      qsort (locs, obj->n_symbols, sizeof (SymX), comp);
++      qsort (locs, obj->n_symbols, sizeof (SymX), pei386_symx_comp);
+       uintptr_t key  = (uintptr_t)symbol;
+       SymX* res = NULL;
+
+diff -ruN '--exclude=autom4te.cache' a/rts/win32/ThrIOManager.c b/rts/win32/ThrIOManager.c
+--- a/rts/win32/ThrIOManager.c	2000-01-01 00:00:00.000000000 +0000
++++ b/rts/win32/ThrIOManager.c	2000-01-01 00:00:00.000000000 +0000
+@@ -12,7 +12,7 @@
+ #include "ThrIOManager.h"
+ #include "MIOManager.h"
+ #include "RtsFlags.h"
+-#include "rts\OSThreads.h"
++#include "rts/OSThreads.h"
+ #include "Prelude.h"
+ #include <windows.h>
+
