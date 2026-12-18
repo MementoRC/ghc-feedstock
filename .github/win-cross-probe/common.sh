@@ -82,5 +82,6 @@ hrun() {
 PROBE_LIBS=(base process directory time ghc-bignum)
 
 cross_ok() { # <config.log>
+  grep -A1 'checking whether we are cross compiling' "$1" | grep -q 'result: yes' && return 0
   grep -qE "cross_compiling='yes'|checking whether we are cross compiling\.\.\. yes" "$1"
 }
