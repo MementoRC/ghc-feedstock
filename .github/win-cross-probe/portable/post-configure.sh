@@ -49,7 +49,7 @@ echo "step1 OK: HAS_VISIBILITY_HIDDEN disabled in mk/config.h"
 # windows-toolchain-autoconf, windres, touchy.exe); they are reported, not fatal.
 sc_set() { K="$1" V="$2" perl -pi -e 's#^(\Q$ENV{K}\E[ \t]*=).*#$1 $ENV{V}#' "$sc"; }
 sc_prepend() { # guarded for idempotency
-  K="$1" V="$2" perl -pi -e 's#^(\Q$ENV{K}\E[ \t]*=)# $1 $ENV{V}# unless index($_, $ENV{V}) >= 0' "$sc"
+  K="$1" V="$2" perl -pi -e 's#^(\Q$ENV{K}\E[ \t]*=)#$1 $ENV{V}# unless index($_, $ENV{V}) >= 0' "$sc"
 }
 sc_check() { # <key> <expected substring> [optional]
   local line
