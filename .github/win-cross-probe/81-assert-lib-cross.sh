@@ -12,7 +12,7 @@ for p in "${PROBE_LIBS[@]}"; do
   if [ ! -f "$log" ]; then
     echo "FAIL: $p has a configure script but no $log"; fail=1; continue
   fi
-  if grep -qF 'checking whether we are cross compiling... yes' "$log"; then
+  if cross_ok "$log"; then
     echo "OK: $p cross compiling"
   else
     echo "FAIL: $p config.log not cross"; fail=1

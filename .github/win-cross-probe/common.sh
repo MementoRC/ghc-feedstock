@@ -71,6 +71,8 @@ setup_env() {
 # cross_compiling=yes is inherited by library ./configure runs spawned by Cabal
 hrun() {
   local tag="$1"; shift
+  [ -n "${HADRIAN:-}" ] || HADRIAN="$(cat "$WORK/hadrian.path" 2>/dev/null)"
+  [ -x "$HADRIAN" ] || { echo "FAIL: hadrian binary not found (HADRIAN='$HADRIAN', $WORK/hadrian.path)"; return 1; }
   echo "---- hadrian [$tag] $* ($(date +%T))"
   cross_compiling=yes "$HADRIAN" -j"$HJ" --directory "$SRC" "$@" \
     --flavour=quickest --docs=none --progress-info=none \
