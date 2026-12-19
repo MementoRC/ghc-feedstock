@@ -1,0 +1,100 @@
+# Fork-only probe (never a PR): cross-build GHC 9.2.8 for win-64 with zig cc.
+# Build host is linux-aarch64 (native ARM runner), target is win-64.
+# The wine smoke run is skipped on aarch64 (WINE_SMOKE is opt-in and unset here).
+name: win-cross aarch64 probe
+
+on:
+  push:
+    branches: [probe/win-cross-aarch64]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Run only this phase (script ONLY)'
+        required: false
+        type: string
+      from:
+        description: 'Force re-run from this phase onward (script FROM)'
+        required: false
+        type: string
+      hj:
+        description: 'Hadrian/cabal jobs (script HJ)'
+        required: false
+        type: string
+        default: '4'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: win-64 cross from linux-aarch64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: disk
+        run: |
+          df -h
+          df -h "${{ runner.temp }}" /mnt
+          nproc
+          free -g
+
+      - name: free disk (best effort)
+        run: |
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /opt/ghc || true
+          sudo rm -rf /usr/local/.ghcup || true
+          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf /usr/share/swift || true
+          sudo rm -rf /opt/az || true
+          sudo rm -rf /usr/local/share/powershell || true
+          df -h
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          run-install: false
+
+      - name: win-cross build
+        env:
+          WORK: ${{ runner.temp }}/ghc-win-cross
+          MIN_FREE_GB: '12'
+          HJ: ${{ inputs.hj || '4' }}
+          ONLY: ${{ inputs.only }}
+          FROM: ${{ inputs.from }}
+        run: bash dev/win-cross/win-cross-ghc.sh
+
+      - name: disk after
+        if: always()
+        run: df -h
+
+      - name: upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-cross-aarch64-logs
+          path: |
+            ${{ runner.temp }}/ghc-win-cross/logs
+            ${{ runner.temp }}/ghc-win-cross/stamps
+            ${{ runner.temp }}/ghc-win-cross/buildenv-note
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: upload package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-cross-aarch64-pkg
+          path: ${{ runner.temp }}/ghc-win-cross/pkg
+          if-no-files-found: warn
+          retention-days: 7
