@@ -348,7 +348,22 @@ ph_winhost() {
   for f in gmp.h ffi.h ffitarget.h iconv.h; do
     [ -f "$WINHOST/Library/include/$f" ] || { echo "missing header $f in winhost"; exit 1; }
   done
+  strip_winhost_ffi_libs
   ls "$d"
+}
+
+# Remove the winhost libffi LINK libraries (import lib + libX.dll.a symlinks) so -lffi cannot resolve to
+# ffi-8.dll (the target gcc wrapper adds -L<winhost>/Library/lib). Headers and Library/bin/ffi-8.dll stay.
+# Idempotent: called from ph_winhost and from the start of ph_stage1/ph_stage2exe (winhost may be stamped).
+strip_winhost_ffi_libs() {
+  local d="$WINHOST/Library/lib" f removed=""
+  for f in "$d"/*ffi*.lib "$d"/*ffi*.dll.a "$d"/*ffi*.a; do
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      rm -f "$f"
+      removed="$removed $(basename "$f")"
+    fi
+  done
+  echo "winhost libffi link libs removed:${removed:- none found}"
 }
 
 gen_wrappers() {
@@ -1139,6 +1154,7 @@ smoke_stage1() {
 ph_stage1() {
   local attempt ok=0
   rm -f "$STAMPS/stage1.smoke"
+  strip_winhost_ffi_libs
   setup_env; gen_wrappers; load_hadrian; cd "$SRC"
   patch_default_hs
   patch_exe_ext_hs
@@ -1189,6 +1205,7 @@ ph_stage2libs() {
 
 ph_stage2exe() {
   local g res=FAIL out rc=n/a
+  strip_winhost_ffi_libs
   setup_env; load_hadrian; cd "$SRC"
   hrun stage2-ghc-bin stage2:exe:ghc-bin --freeze1
   g="$SRC/_build/stage1/bin/$T-ghc.exe"
@@ -1204,8 +1221,34 @@ ph_stage2exe() {
       echo "wine ghc.exe --version exit=$rc (opt-in, non-fatal)"
     fi
   fi
+  assert_no_ffi_dll_imports "$SRC/_build/stage1/bin" "$SRC/_build/stage1/lib/bin"
   echo "$res" > "$STAMPS/stage2exe.wine"
   echo "stage2 ghc.exe PE32+ x86-64 check: $res (wine exit=$rc)"
+}
+
+# assert_no_ffi_dll_imports <dir>...: every *.exe/*.dll in the dirs (missing dirs skipped, ffi-8.dll itself
+# ignored) must have an objdump import table without any ffi DLL. If IMPORTS_STAMP is set, the result line
+# is also written there.
+assert_no_ffi_dll_imports() {
+  local d f n=0 dlls msg
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*.exe "$d"/*.dll; do
+      [ -f "$f" ] || continue
+      case "$(basename "$f" | tr 'A-Z' 'a-z')" in ffi-8.dll) continue ;; esac
+      dlls="$("$BIN/$T-objdump" -p "$f" 2>/dev/null | grep 'DLL Name:' || true)"
+      if [ -z "$dlls" ]; then
+        echo "FAIL: $f: objdump -p printed no 'DLL Name:' lines (inspector broken?)"; exit 1
+      fi
+      if grep -qi 'DLL Name: .*ffi' <<< "$dlls"; then
+        echo "FAIL: $f imports $(grep -i 'DLL Name: .*ffi' <<< "$dlls" | head -1 | sed 's/.*DLL Name: *//')"; exit 1
+      fi
+      n=$((n + 1))
+    done
+  done
+  msg="imports gate: $n files, no ffi DLL"
+  echo "$msg"
+  [ -z "${IMPORTS_STAMP:-}" ] || echo "$msg" > "$IMPORTS_STAMP"
 }
 
 ph_bindist() {
@@ -1390,6 +1433,8 @@ ph_package() {
       echo "WARNING: DLL missing in winhost: $dll"
     fi
   done
+  rm -f "$STAMPS/package.imports"
+  IMPORTS_STAMP="$STAMPS/package.imports" assert_no_ffi_dll_imports "$PKG/bin" "$PKG/lib/bin"
 
   # e. stub libs, plus the static libffi (renamed so -lffi_static cannot resolve to a conda ffi import lib)
   for f in iob_compat mingw32_stubs chkstk_ms; do
@@ -1601,6 +1646,7 @@ summary() {
   [ -f "$STAMPS/bindist.dir" ] && echo "bindist: $(cat "$STAMPS/bindist.dir")"
   echo "wintool bin                 : $(cat "$STAMPS/wintool.bin" 2>/dev/null || echo n/a)"
   echo "package smoke (PE checks)   : $(phase_stamp package "$STAMPS/package.smoke")"
+  echo "package imports gate       : $(phase_stamp package "$STAMPS/package.imports")"
   echo "WORK: $WORK"
   du -sh "$WORK" 2>/dev/null
   echo "========================================="
