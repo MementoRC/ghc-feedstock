@@ -608,6 +608,9 @@ ph_wrappers() {
     rm -f "$STUBS/lib$s.a"
     "$BIN/$T-ar" rcs "$STUBS/lib$s.a" "$STUBS/$s.o"
   done
+  # ftruncate64 is its own archive member so linking it does not pull in mingw32_stubs.o (_timezone/_tzname)
+  "$BIN/$T-gcc" -c "$RECIPE/support/ftruncate64_stub.c" -o "$STUBS/ftruncate64_stub.o"
+  "$BIN/$T-ar" rcs "$STUBS/libmingw32_stubs.a" "$STUBS/ftruncate64_stub.o"
   ls -l "$STUBS"
   cd "$SMOKE"
   printf '#include <stdio.h>\nint main(void){printf("hello from wrapper\\n");return 0;}\n' > hello.c
@@ -1494,6 +1497,30 @@ ph_package() {
   if ! perl -0ne 'print $& while /^extra-libraries:[^\n]*(?:\n[ \t]+[^\n]*)*/gm' "${basec[0]}" | grep -qw -- ucrt \
      || grep -q -- msvcrt "${basec[0]}"; then
     echo "FAIL: base conf extra-libraries msvcrt->ucrt rewrite did not take effect (${basec[0]})"
+    exit 1
+  fi
+  # base needs ftruncate64 (defined only in libmingw32_stubs.a) when the RTS linker loads HSbase.o:
+  # add mingw32_stubs to extra-libraries and ${pkgroot}/stubs to library-dirs. Step h recaches.
+  STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
+    my $nl = /\r\n/ ? "\r\n" : "\n";
+    s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
+      my ($h, $b) = ($1, $2);
+      if ($b !~ /(?<![\w.-])mingw32_stubs(?![\w.-])/) {
+        $b =~ s/(\s*)\z//;
+        $b .= $nl . "    mingw32_stubs" . $1;
+      }
+      $h . $b;
+    }mse;
+    s{^(library-dirs:)(.*?)(?=^\S|\z)}{
+      my ($h, $b) = ($1, $2);
+      if (index($b, $ENV{STUBS_ENTRY}) < 0) {
+        $b =~ s/(\s*)\z//;
+        $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
+      }
+      $h . $b;
+    }mse;' "${basec[0]}"
+  if ! perl -0ne 'exit 1 unless /^extra-libraries:(?:(?!^\S).)*?(?<![\w.-])mingw32_stubs(?![\w.-])/ms && /^library-dirs:(?:(?!^\S).)*?\$\{pkgroot\}\/stubs/ms' "${basec[0]}"; then
+    echo "FAIL: base conf lacks mingw32_stubs in extra-libraries or stubs in library-dirs (${basec[0]})"
     exit 1
   fi
   if grep -rF -- "$WORK" "$PKG/lib/package.conf.d"; then
