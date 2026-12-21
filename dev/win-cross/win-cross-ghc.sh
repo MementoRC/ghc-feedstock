@@ -608,9 +608,6 @@ ph_wrappers() {
     rm -f "$STUBS/lib$s.a"
     "$BIN/$T-ar" rcs "$STUBS/lib$s.a" "$STUBS/$s.o"
   done
-  # ftruncate64 is its own archive member so linking it does not pull in mingw32_stubs.o (_timezone/_tzname)
-  "$BIN/$T-gcc" -c "$RECIPE/support/ftruncate64_stub.c" -o "$STUBS/ftruncate64_stub.o"
-  "$BIN/$T-ar" rcs "$STUBS/libmingw32_stubs.a" "$STUBS/ftruncate64_stub.o"
   ls -l "$STUBS"
   cd "$SMOKE"
   printf '#include <stdio.h>\nint main(void){printf("hello from wrapper\\n");return 0;}\n' > hello.c
@@ -1499,30 +1496,32 @@ ph_package() {
     echo "FAIL: base conf extra-libraries msvcrt->ucrt rewrite did not take effect (${basec[0]})"
     exit 1
   fi
-  # base needs ftruncate64 (defined only in libmingw32_stubs.a) when the RTS linker loads HSbase.o:
-  # add mingw32_stubs to extra-libraries and ${pkgroot}/stubs to library-dirs. Step h recaches.
-  STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
-    my $nl = /\r\n/ ? "\r\n" : "\n";
-    s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
-      my ($h, $b) = ($1, $2);
-      if ($b !~ /(?<![\w.-])mingw32_stubs(?![\w.-])/) {
-        $b =~ s/(\s*)\z//;
-        $b .= $nl . "    mingw32_stubs" . $1;
-      }
-      $h . $b;
-    }mse;
-    s{^(library-dirs:)(.*?)(?=^\S|\z)}{
-      my ($h, $b) = ($1, $2);
-      if (index($b, $ENV{STUBS_ENTRY}) < 0) {
-        $b =~ s/(\s*)\z//;
-        $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
-      }
-      $h . $b;
-    }mse;' "${basec[0]}"
-  if ! perl -0ne 'exit 1 unless /^extra-libraries:(?:(?!^\S).)*?(?<![\w.-])mingw32_stubs(?![\w.-])/ms && /^library-dirs:(?:(?!^\S).)*?\$\{pkgroot\}\/stubs/ms' "${basec[0]}"; then
-    echo "FAIL: base conf lacks mingw32_stubs in extra-libraries or stubs in library-dirs (${basec[0]})"
-    exit 1
-  fi
+  # The RTS linker in GHCi/TH must not load the static mingw32/ucrt/msvcrt archives (unknown
+  # __main/__DTOR_LIST__/.refptr.__stack_chk_guard, then ftruncate64 in HSbase.o). A non-empty
+  # extra-ghci-libraries replaces extra-libraries for the interpreter. Same list as the 9.12/9.14
+  # recipe (mingw_finalize_package_db, 5ea76e3d). Verified under wine on run 50715066232's
+  # package: ghc -e and TH pass. Step h recaches.
+  set_ghci_libs() { # <libs> <conf glob pattern>...
+    local libs="$1" pat conf n
+    shift
+    for pat in "$@"; do
+      local confs=("$PKG"/lib/package.conf.d/$pat)
+      if [ ! -e "${confs[0]}" ]; then
+        echo "FAIL: no $pat in package.conf.d"
+        exit 1
+      fi
+      for conf in "${confs[@]}"; do
+        GHCI_LIBS="$libs" perl -0777 -pi -e 'my $nl = /\r\n/ ? "\r\n" : "\n"; s/^extra-ghci-libraries:[^\n]*\n//m; $_ .= $nl unless /\n\z/; $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$conf"
+        n=$(grep -c -- "^extra-ghci-libraries:.*\\b${libs##* }\\b" "$conf" || true)
+        if [ "$n" -lt 1 ]; then
+          echo "FAIL: $conf lacks extra-ghci-libraries with ${libs##* }"
+          exit 1
+        fi
+      done
+    done
+  }
+  set_ghci_libs "wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase" 'base-*.conf' 'ghc-prim-*.conf'
+  set_ghci_libs "gmp-10" 'ghc-bignum-*.conf'
   if grep -rF -- "$WORK" "$PKG/lib/package.conf.d"; then
     echo "FAIL: build-tree path left in package.conf.d"
     exit 1
