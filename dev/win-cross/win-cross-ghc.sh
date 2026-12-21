@@ -6,6 +6,7 @@
 # USAGE
 #   bash win-cross-ghc.sh                      # run all phases, resume from stamps
 #   FROM=configure bash win-cross-ghc.sh       # force re-run from a phase onward
+#   STOP_AFTER=stage1 bash win-cross-ghc.sh    # run phases up to and including stage1, then stop
 #   WORK=/some/big/dir bash win-cross-ghc.sh   # alternative work dir (default below)
 #   HJ=8 bash win-cross-ghc.sh                 # hadrian/cabal jobs (default 12)
 #   GHC_FLAVOUR=quickest bash win-cross-ghc.sh # hadrian flavour (default perf+no_profiled_libs)
@@ -1753,6 +1754,7 @@ if [ -n "${ONLY:-}" ]; then
 else
   for n in "${PHASES[@]}"; do
     run_phase "$n" || break
+    [ "$n" = "${STOP_AFTER:-}" ] && { echo "STOP_AFTER=$n: stopping"; break; }
   done
 fi
 summary

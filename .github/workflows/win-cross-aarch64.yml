@@ -5,7 +5,7 @@ name: win-cross aarch64 probe
 
 on:
   push:
-    branches: [probe/win-cross-aarch64]
+    branches: [probe/win-cross-aarch64, probe/win-cross-reuse]
   workflow_dispatch:
     inputs:
       only:
@@ -33,46 +33,97 @@ defaults:
   run:
     shell: bash
 
+# Same absolute WORK in both jobs so the tree (and rattler env paths) round-trips.
+env:
+  WORK: /home/runner/work/_temp/ghc-win-cross
+  MIN_FREE_GB: '12'
+  HJ: ${{ inputs.hj || '4' }}
+
 jobs:
-  probe:
-    name: win-64 cross from linux-aarch64
+  stage1:
+    name: stage1 (build and tar the tree)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/win-cross-setup
 
-      - name: disk
-        run: |
-          df -h
-          df -h "${{ runner.temp }}" /mnt
-          nproc
-          free -g
-
-      - name: free disk (best effort)
-        run: |
-          sudo rm -rf /usr/share/dotnet || true
-          sudo rm -rf /usr/local/lib/android || true
-          sudo rm -rf /opt/ghc || true
-          sudo rm -rf /usr/local/.ghcup || true
-          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
-          sudo rm -rf /usr/local/share/boost || true
-          sudo rm -rf /usr/share/swift || true
-          sudo rm -rf /opt/az || true
-          sudo rm -rf /usr/local/share/powershell || true
-          df -h
-
-      - uses: prefix-dev/setup-pixi@v0.11.3
-        with:
-          run-install: false
-
-      - name: win-cross build
+      - name: win-cross build up to stage1
         env:
-          WORK: ${{ runner.temp }}/ghc-win-cross
-          MIN_FREE_GB: '12'
-          HJ: ${{ inputs.hj || '4' }}
-          ONLY: ${{ inputs.only }}
-          FROM: ${{ inputs.from }}
+          STOP_AFTER: stage1
         run: bash dev/win-cross/win-cross-ghc.sh
+
+      - name: tar the tree
+        run: |
+          cd "$(dirname "$WORK")"
+          if command -v zstd >/dev/null; then
+            tar --format=posix --exclude='ghc-win-cross/pkg' --exclude='ghc-win-cross/wineprefix' \
+              --exclude='ghc-win-cross/smoke' -cf - "$(basename "$WORK")" | zstd -T0 -3 -o "$RUNNER_TEMP/tree.tar.zst"
+          else
+            tar --format=posix --exclude='ghc-win-cross/pkg' --exclude='ghc-win-cross/wineprefix' \
+              --exclude='ghc-win-cross/smoke' -czf "$RUNNER_TEMP/tree.tar.zst" "$(basename "$WORK")"
+          fi
+          ls -l "$RUNNER_TEMP/tree.tar.zst"
+          du -sh "$WORK"
+
+      - name: upload tree
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-cross-stage1-tree
+          path: ${{ runner.temp }}/tree.tar.zst
+          compression-level: 0
+          retention-days: 2
+
+      - name: upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-cross-stage1-logs
+          path: |
+            ${{ runner.temp }}/ghc-win-cross/logs
+            ${{ runner.temp }}/ghc-win-cross/stamps
+            ${{ runner.temp }}/ghc-win-cross/buildenv-note
+          if-no-files-found: warn
+          retention-days: 7
+
+  stage2-whole:
+    name: stage2 on a restored stage1 tree
+    needs: stage1
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/win-cross-setup
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: win-cross-stage1-tree
+          path: ${{ runner.temp }}/dl
+
+      - name: untar the tree
+        run: |
+          cd "$(dirname "$WORK")"
+          if command -v zstd >/dev/null; then
+            zstd -dc -T0 "$RUNNER_TEMP/dl/tree.tar.zst" | tar -xpf -
+          else
+            tar -xpzf "$RUNNER_TEMP/dl/tree.tar.zst"
+          fi
+          rm -rf "$RUNNER_TEMP/dl"
+          touch "$RUNNER_TEMP/after-untar.marker"
+          df -h
+
+      - name: win-cross build from stage2exe
+        env:
+          FROM: stage2exe
+        run: bash dev/win-cross/win-cross-ghc.sh
+
+      - name: did stage2exe rebuild stage1?
+        if: always()
+        run: |
+          cd "$WORK/src/ghc-9.2.8"
+          find _build/stage0 _build/stage1/lib -newer "$RUNNER_TEMP/after-untar.marker" > "$RUNNER_TEMP/rebuilt.txt" || true
+          echo "files newer than untar marker under _build/stage0 and _build/stage1/lib: $(wc -l < "$RUNNER_TEMP/rebuilt.txt")"
+          head -20 "$RUNNER_TEMP/rebuilt.txt"
 
       - name: disk after
         if: always()
@@ -82,11 +133,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: win-cross-aarch64-logs
+          name: win-cross-stage2-logs
           path: |
             ${{ runner.temp }}/ghc-win-cross/logs
             ${{ runner.temp }}/ghc-win-cross/stamps
-            ${{ runner.temp }}/ghc-win-cross/buildenv-note
+            ${{ runner.temp }}/rebuilt.txt
           if-no-files-found: warn
           retention-days: 7
 

@@ -1,0 +1,29 @@
+name: win-cross setup
+description: disk cleanup and pixi setup shared by the win-cross probe jobs
+runs:
+  using: composite
+  steps:
+    - name: disk
+      shell: bash
+      run: |
+        df -h
+        nproc
+        free -g
+
+    - name: free disk (best effort)
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet || true
+        sudo rm -rf /usr/local/lib/android || true
+        sudo rm -rf /opt/ghc || true
+        sudo rm -rf /usr/local/.ghcup || true
+        sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+        sudo rm -rf /usr/local/share/boost || true
+        sudo rm -rf /usr/share/swift || true
+        sudo rm -rf /opt/az || true
+        sudo rm -rf /usr/local/share/powershell || true
+        df -h
+
+    - uses: prefix-dev/setup-pixi@v0.11.3
+      with:
+        run-install: false
