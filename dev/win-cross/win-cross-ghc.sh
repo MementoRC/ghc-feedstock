@@ -826,6 +826,28 @@ print("Default.hs patched")
 PY
 }
 
+patch_rtsways_hs() { # WIN_RTS_PROF=0 (default): drop the 4 profiling rts ways from defaultRtsWays (stage1+; stage0 never had them); idempotent
+  local f="$SRC/hadrian/src/Settings/Default.hs"
+  [ "${WIN_RTS_PROF:-0}" = 1 ] && return 0
+  [ -f "$f" ] || { echo "missing $f"; exit 1; }
+  python -I - "$f" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("      [ profiling, threadedProfiling, debugProfiling, threadedDebugProfiling\n"
+       "      , logging, threadedLogging\n")
+new = "      [ logging, threadedLogging  -- win-cross: no profiling rts ways\n"
+if new in s:
+    print("Default.hs rts ways already trimmed")
+    sys.exit(0)
+if s.count(old) != 1:
+    print("ANCHOR NOT FOUND (count=%d) in %s: %r" % (s.count(old), p, old[:50]))
+    sys.exit(1)
+open(p, "w").write(s.replace(old, new))
+print("Default.hs rts ways trimmed (no profiling)")
+PY
+}
+
 patch_exe_ext_hs() { # idempotent; fails loudly if an anchor is not found exactly once
   local pk="$SRC/hadrian/src/Packages.hs" pr="$SRC/hadrian/src/Rules/Program.hs"
   [ -f "$pk" ] || { echo "missing $pk"; exit 1; }
@@ -1101,6 +1123,7 @@ ph_hadrian() {
   patch_generate_hs
   patch_deriveconstants_hs
   patch_default_hs
+  patch_rtsways_hs
   patch_exe_ext_hs
   patch_bindist_hs
   patch_flag_hs_sharedlibs
@@ -1394,7 +1417,7 @@ rewrite_rts_ffi_conf() {
 }
 
 ph_package() {
-  local B PKG S dll f e src dst out sfile WINTOOL_BIN k
+  local B PKG S dll f e src dst out sfile WINTOOL_BIN k prof
   setup_env
   rm -f "$STAMPS/package.smoke"
   B="$SRC/_build/bindist/ghc-9.2.8-x86_64-w64-mingw32"
@@ -1478,6 +1501,15 @@ ph_package() {
     [ -f "$f" ] || { echo "FAIL: no rts conf in $PKG/lib/package.conf.d"; exit 1; }
     rewrite_rts_ffi_conf "$f"
   done
+  # rts ways gate: no profiling rts libs (unless WIN_RTS_PROF=1); the 6 non-profiling ways must exist
+  if [ "${WIN_RTS_PROF:-0}" != 1 ]; then
+    prof="$(find "$PKG/lib" -name 'libHSrts*_p.a' | head -3)"
+    [ -z "$prof" ] || { echo "FAIL: profiling rts libs present:"; echo "$prof"; exit 1; }
+    for k in "" _thr _l _thr_l _debug _thr_debug; do
+      [ -n "$(find "$PKG/lib" -name "libHSrts-1.0.2$k.a" | head -1)" ] \
+        || { echo "FAIL: rts way lib libHSrts-1.0.2$k.a missing under $PKG/lib"; exit 1; }
+    done
+  fi
   if grep -qF -e "$WORK" -e _ffi_inst -e _ffi_empty_libdir "$PKG"/lib/package.conf.d/*.conf; then
     grep -nF -e "$WORK" -e _ffi_inst -e _ffi_empty_libdir "$PKG"/lib/package.conf.d/*.conf
     echo "FAIL: build-time path left in the package db confs (offending file:line:content above)"
