@@ -806,6 +806,23 @@ cross_patch_system_config() {
     # x86_64 stage0 hsc2hs, which then sees the riscv64 ffitarget.h in PREFIX; target
     # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      # riscv64 NCG emits non-PIC HI20 relocs, so target executables must link with -no-pie
+      if [[ -f "${target_target_file}" ]]; then
+        if grep -q 'ccLinkSupportsNoPie' "${target_target_file}"; then
+          perl -0pi -e 's/(ccLinkSupportsNoPie\s*=\s*)False/${1}True/g' "${target_target_file}"
+          grep -Eq 'ccLinkSupportsNoPie\s*=\s*True' "${target_target_file}" || {
+            echo "build.sh: ERROR: ccLinkSupportsNoPie = True missing in ${target_target_file}" >&2
+            return 1
+          }
+        else
+          perl -0pi -e 's/(ccLinkArgs\s*=\s*\[)/$1"-no-pie", /' "${target_target_file}"
+          grep -q -- '"-no-pie"' "${target_target_file}" || {
+            echo "build.sh: ERROR: -no-pie missing in ${target_target_file}" >&2
+            return 1
+          }
+        fi
+        perl -pi -e 's#^(conf-gcc-linker-args-stage[12][ \t]*=)#$1 -no-pie#' "${system_config}"
+      fi
       set_system_config gmp-include-dir ""
       # ffi-include-dir is single-valued and comes first on every compile, stage0 included;
       # ffi.h/ffitarget.h are arch-specific, so dispatch on __riscv to the right libffi
