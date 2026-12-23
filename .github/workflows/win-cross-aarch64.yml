@@ -21,9 +21,15 @@ on:
         required: false
         type: string
         default: '4'
+      stage1_run_id:
+        description: 'Reuse the win-cross-stage1-tree artifact of this run id (empty = build stage1 in this run)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,6 +48,7 @@ env:
 jobs:
   stage1:
     name: stage1 (build and tar the tree)
+    if: ${{ inputs.stage1_run_id == '' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 355
     steps:
@@ -89,19 +96,38 @@ jobs:
   stage2-whole:
     name: stage2 on a restored stage1 tree
     needs: stage1
+    # The stage1 tree must come from a commit whose stage1-and-earlier phases match this one, else results are meaningless.
+    if: ${{ !cancelled() && (needs.stage1.result == 'success' || (needs.stage1.result == 'skipped' && inputs.stage1_run_id != '')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/win-cross-setup
 
-      - uses: actions/download-artifact@v4
+      - name: download stage1 tree (this run)
+        if: ${{ inputs.stage1_run_id == '' }}
+        uses: actions/download-artifact@v4
         with:
           name: win-cross-stage1-tree
           path: ${{ runner.temp }}/dl
 
+      - name: download stage1 tree (earlier run)
+        if: ${{ inputs.stage1_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: win-cross-stage1-tree
+          path: ${{ runner.temp }}/dl
+          run-id: ${{ inputs.stage1_run_id }}
+          github-token: ${{ github.token }}
+
       - name: untar the tree
         run: |
+          echo "stage1 tree source run id: ${{ inputs.stage1_run_id || github.run_id }}"
+          if [ ! -f "$RUNNER_TEMP/dl/tree.tar.zst" ]; then
+            echo "ERROR: $RUNNER_TEMP/dl/tree.tar.zst missing (artifact expired or wrong run id?)" >&2
+            ls -lR "$RUNNER_TEMP/dl" >&2 || true
+            exit 1
+          fi
           cd "$(dirname "$WORK")"
           if command -v zstd >/dev/null; then
             zstd -dc -T0 "$RUNNER_TEMP/dl/tree.tar.zst" | tar -xpf -
