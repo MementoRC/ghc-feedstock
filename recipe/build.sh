@@ -1305,6 +1305,10 @@ finalize_settings() {
   else
     topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
     append_setting "C compiler link flags" "-Wl,-L${topdir_arch} -Wl,-rpath,${topdir_arch} -Wl,-L"'$topdir'"/../../../lib -Wl,-rpath,"'$topdir'"/../../../lib" "${settings_file}"
+    # riscv64: clang must find the prefixed ld in $PREFIX/bin, not the host /usr/bin/ld
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      append_setting "C compiler link flags" '-B$topdir/../../../bin' "${settings_file}"
+    fi
     append_setting "ld flags" "-L${topdir_arch} -rpath ${topdir_arch} -L"'$topdir'"/../../../lib -rpath "'$topdir'"/../../../lib" "${settings_file}"
     perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
   fi
