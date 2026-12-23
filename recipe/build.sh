@@ -689,6 +689,14 @@ cross_setup_toolchain() {
       "stage1.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
       "stage2.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
     )
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      # riscv64 NCG emits absolute HI20 relocs; force non-PIE and keep sections so they
+      # resolve; -optl-v logs the real ld line (diagnostic)
+      S1_LINK+=(
+        "stage1.*.ghc.link.opts += -optl-no-pie -optl-Wl,--no-gc-sections -optl-v"
+        "stage2.*.ghc.link.opts += -optl-no-pie -optl-Wl,--no-gc-sections -optl-v"
+      )
+    fi
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
     # configure (9.6) probes the C++ stdlib via CXX: the target triple's clang++
