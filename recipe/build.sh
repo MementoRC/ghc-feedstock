@@ -1303,11 +1303,16 @@ finalize_settings() {
     append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      arch=riscv64
+    fi
     topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
     append_setting "C compiler link flags" "-Wl,-L${topdir_arch} -Wl,-rpath,${topdir_arch} -Wl,-L"'$topdir'"/../../../lib -Wl,-rpath,"'$topdir'"/../../../lib" "${settings_file}"
-    # riscv64: clang must find the prefixed ld in $PREFIX/bin, not the host /usr/bin/ld
+    # riscv64: ghc drives clang with --target=riscv64-unknown-linux, so clang looks for
+    # <triple>-ld / ld and falls back to the host /usr/bin/ld; name the linker directly
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
-      append_setting "C compiler link flags" '-B$topdir/../../../bin' "${settings_file}"
+      append_setting "C compiler link flags" '--ld-path=$topdir/../../../bin/riscv64-conda-linux-gnu-ld' "${settings_file}"
+      grep -E '"(C compiler command|C compiler link flags|ld command|Merge objects command)"' "${settings_file}" || true
     fi
     append_setting "ld flags" "-L${topdir_arch} -rpath ${topdir_arch} -L"'$topdir'"/../../../lib -rpath "'$topdir'"/../../../lib" "${settings_file}"
     perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
