@@ -1312,7 +1312,10 @@ finalize_settings() {
     # <triple>-ld / ld and falls back to the host /usr/bin/ld; name the linker directly
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
       append_setting "C compiler link flags" '--ld-path=$topdir/../../../bin/riscv64-conda-linux-gnu-ld' "${settings_file}"
-      grep -E '"(C compiler command|C compiler link flags|ld command|Merge objects command)"' "${settings_file}" || true
+      # clang finds the gcc install (crtbegin.o) only for the conda triple
+      perl -pi -e 's#--target=riscv64-unknown-linux(-gnu)?\b#--target=riscv64-conda-linux-gnu#g' "${settings_file}"
+      # TEMP diagnostic (drop before upstreaming): print clang's link invocation in the test
+      append_setting "C compiler link flags" '-v' "${settings_file}"
     fi
     append_setting "ld flags" "-L${topdir_arch} -rpath ${topdir_arch} -L"'$topdir'"/../../../lib -rpath "'$topdir'"/../../../lib" "${settings_file}"
     perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
@@ -1322,6 +1325,9 @@ finalize_settings() {
   done
   use_conda_tools "${settings_file}"
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
+  if [[ "${target_platform}" == "linux-riscv64" ]]; then
+    grep -E '"(C compiler command|C compiler flags|C\+\+ compiler flags|C compiler link flags|Haskell CPP flags|ld command|Merge objects command)"' "${settings_file}" || true
+  fi
   # Build-time-only warning silencer must not ship to users
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"
 }
