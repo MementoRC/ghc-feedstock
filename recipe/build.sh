@@ -691,8 +691,12 @@ cross_setup_toolchain() {
     )
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
       # riscv64 NCG emits absolute HI20 relocs; force non-PIE and keep sections so they
-      # resolve; -optl-v logs the real ld line (diagnostic)
+      # resolve; -optl-v logs the real ld line (diagnostic). NCG prints lui %hi(<const>);
+      # clang's integrated assembler leaves it as an HI20 reloc that overflows near 2^31,
+      # so assemble target code with GNU as (-opta-fno-integrated-as)
       S1_LINK+=(
+        "stage1.*.ghc.hs.opts += -opta-fno-integrated-as"
+        "stage2.*.ghc.hs.opts += -opta-fno-integrated-as"
         "stage1.*.ghc.link.opts += -optl-no-pie -optl-Wl,--no-gc-sections -optl-v"
         "stage2.*.ghc.link.opts += -optl-no-pie -optl-Wl,--no-gc-sections -optl-v"
       )
@@ -829,6 +833,15 @@ cross_patch_system_config() {
             return 1
           }
         fi
+        # riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
+        # HI20 reloc that overflows near 2^31, so assemble target code with GNU as
+        if ! perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}"; then
+          perl -0pi -e 's/(tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[)/$1"-fno-integrated-as", /' "${target_target_file}"
+        fi
+        perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}" || {
+          echo "build.sh: ERROR: -fno-integrated-as missing in tgtCCompiler of ${target_target_file}" >&2
+          return 1
+        }
         perl -pi -e 's#^(conf-gcc-linker-args-stage[12][ \t]*=)#$1 -no-pie#' "${system_config}"
       fi
       set_system_config gmp-include-dir ""
