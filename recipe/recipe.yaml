@@ -15,6 +15,8 @@ context:
   m2: ${{ "" if unix else "m2-" }}
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
   cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
+  # win-64 stage1 cross target (linux-64 lane): the one place the zig pin lives
+  zig_win_spec: "zig_win-64 0.18.0 gnu_*_17086"
   qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
@@ -134,6 +136,13 @@ requirements:
         - sysroot_${{ "linux-ppc64le" }} ${{ c_stdlib_version }}.*
         - binutils_impl_linux-ppc64le
         - libgcc-devel_linux-ppc64le
+        # win-64 target: zig mingw driver over the m2w64 sysroot, GNU ld/windres
+        - ${{ zig_win_spec }}
+        - m2w64-sysroot_${{ "win-64" }} 12.*
+        - binutils_impl_win-64
+        - libgcc-devel_win-64
+        # applies the win-64 source patches to the cross target's copy of the source
+        - patch
     - if: cross_compilers and osx and arm64
       then:
         - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
@@ -185,6 +194,11 @@ requirements:
         - sysroot_${{ "linux-ppc64le" }} >=${{ c_stdlib_version }}
         - binutils_impl_linux-ppc64le >=2.40
         - libgcc-devel_linux-ppc64le >=13
+        - ${{ zig_win_spec }}
+        - m2w64-sysroot_${{ "win-64" }} >=12
+        - binutils_impl_win-64
+        - libgcc-devel_win-64
+        - llvm-tools ${{ c_compiler_version }}.*
     - if: cross_compilers and osx and arm64
       then:
         - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
@@ -398,6 +412,11 @@ tests:
               - sysroot_${{ "linux-ppc64le" }}
               - binutils_impl_linux-ppc64le
               - libgcc-devel_linux-ppc64le
+              - ${{ zig_win_spec }}
+              - m2w64-sysroot_${{ "win-64" }}
+              - binutils_impl_win-64
+              - libgcc-devel_win-64
+              - llvm-tools ${{ c_compiler_version }}.*
             else:
               - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
               - ld64_osx-64
@@ -406,6 +425,8 @@ tests:
       script:
         interpreter: python
         file: test_cross_compilers.py
+        env:
+          GHC_VERSION: ${{ version }}
 
 about:
   homepage: https://haskell.org/ghc/

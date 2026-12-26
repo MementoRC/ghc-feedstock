@@ -327,7 +327,7 @@ init_config() {
   echo "Stage1 cross compilers enabled: ${GHC_CROSS_COMPILERS:-0}"
   if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
-      cc_targets=(linux-aarch64 linux-ppc64le)
+      cc_targets=(linux-aarch64 linux-ppc64le win-64)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then
       cc_targets=(osx-64)
     fi
@@ -360,6 +360,15 @@ update_settings() {
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "$1"
   fi
+  if cc_is_mingw; then
+    cc_mingw_restore_llvm_tools "$1"
+  fi
+}
+
+# use_conda_tools prefixes the bare LLVM tool names with the target triple; the mingw target
+# has no such tools, the build-host (bare) ones are the ones that exist
+cc_mingw_restore_llvm_tools() {
+  perl -pi -e 's#("(?:LLVM )?(clang|llc|opt) command", ")[^"]*#$1$2#' "$1"
 }
 
 # osx: llvm-ar, and the prefixed clang/llc/opt/ranlib, in a settings file
@@ -622,7 +631,7 @@ cross_setup_stage0_tools() {
 export_target_tool_cache() {
   local tool
   for tool in "$@"; do
-    export "ac_cv_path_${tool%%:*}=${BUILD_PREFIX}/bin/${triple}-${tool#*:}"
+    export "ac_cv_path_${tool%%:*}=${cc_tool_dir:-${BUILD_PREFIX}/bin}/${triple}-${tool#*:}"
   done
 }
 
@@ -909,9 +918,9 @@ cross_install_bindist() {
   local prefix="$1"
   bindist_dir=$(find "${SRC_DIR}"/_build/bindist -maxdepth 1 -type d -name "ghc-${PKG_VERSION}-*" | head -1)
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
-  # the ppc64le target ld cannot merge the build-host objects; other lanes keep the activated tools
+  # the ppc64le and mingw target lds cannot merge the build-host objects; other lanes keep the activated tools
   local -a tool_env=()
-  if [[ "${target_platform}" == linux-ppc64le ]]; then
+  if [[ "${target_platform}" == linux-ppc64le || "${triple}" == *-mingw32 ]]; then
     tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm" MergeObjsCmd="${BUILD_PREFIX}/bin/${build_triple}-ld")
   fi
   pushd "${bindist_dir}" >/dev/null
@@ -1332,6 +1341,7 @@ cc_target_triple() {
     linux-aarch64) echo "aarch64-conda-linux-gnu" ;;
     linux-ppc64le) echo "powerpc64le-conda-linux-gnu" ;;
     osx-64) echo "x86_64-apple-darwin13.4.0" ;;
+    win-64) echo "x86_64-w64-mingw32" ;;
     *) echo "build.sh: unsupported cross target platform: $1" >&2; return 1 ;;
   esac
 }
@@ -1388,6 +1398,9 @@ cc_setup_toolchain() {
     # Only archiver that avoids mismatched arch errors when linking
     export ac_cv_path_AR="${BUILD_PREFIX}/bin/llvm-ar"
     export AR=llvm-ar
+  elif [[ "$1" == win-64 ]]; then
+    # Sets ghc_build, ghc_target, the target flags and (this function's) tools
+    cc_mingw_setup_toolchain
   else
     ghc_build="${build_triple%%-*}-unknown-linux-gnu"
     ghc_target="${triple%%-*}-unknown-linux-gnu"
@@ -1418,6 +1431,439 @@ cc_setup_toolchain() {
   export LDFLAGS="${target_cflags}"
 }
 
+# ---------------------------------------------------------------------------
+# Stage1 cross compiler for win-64 (x86_64-w64-mingw32), hosted on linux-64.
+# The target C toolchain is zig (mingw driver over the m2w64 sysroot) + GNU ld, behind
+# relocatable wrappers shipped in <cc_root>/toolchain/{bin,lib}. A stage1 compiler cannot run target GHCi, so
+# nothing ghcshim related is built here.
+# ---------------------------------------------------------------------------
+
+cc_is_mingw() {
+  [[ "${triple:-}" == *-mingw32 ]]
+}
+
+# cc_mingw_first_dir MARKER DIR...: echo the first DIR that contains MARKER
+cc_mingw_first_dir() {
+  local marker="$1" dir
+  shift
+  for dir in "$@"; do
+    if [[ -e "${dir}/${marker}" ]]; then
+      echo "${dir}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# cc_mingw_first_exe PATH...: echo the first executable PATH
+cc_mingw_first_exe() {
+  local cand
+  for cand in "$@"; do
+    if [[ -x "${cand}" ]]; then
+      echo "${cand}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Find the target toolchain pieces in BUILD_PREFIX; sets cc_mw_{sysroot,gcclib,zig,gcc,cpp,ld,windres}
+cc_mingw_locate() {
+  local b="${BUILD_PREFIX}" t="${triple}"
+  cc_mw_sysroot="$(cc_mingw_first_dir usr/include/_mingw.h "${b}/${t}/sysroot" "${b}/Library/${t}/sysroot")" \
+    || { echo "build.sh: no m2w64 sysroot (usr/include/_mingw.h) under ${b}"; return 1; }
+  cc_mw_gcclib="$(cc_mingw_first_dir libgcc.a "${b}/lib/gcc/${t}"/* "${b}/Library/lib/gcc/${t}"/*)" \
+    || { echo "build.sh: no ${t} libgcc.a under ${b}/lib/gcc"; return 1; }
+  cc_mw_zig="$(cc_mingw_first_exe "${b}/bin/${build_triple}-zig" "${b}/bin/zig")" \
+    || { echo "build.sh: no zig in ${b}/bin"; return 1; }
+  cc_mw_gcc="$(cc_mingw_first_exe "${b}/bin/${t}-gcc")" \
+    || { echo "build.sh: no ${t}-gcc driver in ${b}/bin (zig_win-64)"; return 1; }
+  cc_mw_cpp="$(cc_mingw_first_exe "${b}/bin/${t}-cpp")" \
+    || { echo "build.sh: no ${t}-cpp driver in ${b}/bin (zig_win-64)"; return 1; }
+  cc_mw_ld="$(cc_mingw_first_exe "${b}/bin/${t}-ld" "${b}/bin/${t}-ld.bfd" "${b}/${t}/bin/ld")" \
+    || { echo "build.sh: no GNU ${t}-ld (binutils_impl_win-64) under ${b}"; return 1; }
+  cc_mw_windres="$(cc_mingw_first_exe "${b}/bin/${t}-windres" "${b}/${t}/bin/windres")" \
+    || { echo "build.sh: no GNU ${t}-windres (binutils_impl_win-64) under ${b}"; return 1; }
+}
+
+# The C/C++ driver wrapper (.zigwrap <cc|c++|cpp> ARGS) and the gcc/cc/g++/c++/cpp names
+cc_mingw_write_cc_wrapper() {
+  local t
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'EOF'
+. "$(dirname "$0")/.mingw-env.sh"
+mode="$1"; shift
+orig=("$@")
+TRIPLE=x86_64-windows-gnu
+STUBS="$tc/lib"
+case "$mode" in
+  c++) mw_find_exe ZIG "$root/bin/zig" "$root"/bin/*-zig ;;
+  cpp) mw_find_exe MINGW_CPP "$root/bin/$T-cpp"; mw_find_sysroot ;;
+  *) mw_find_exe MINGW_GCC "$root/bin/$T-gcc"; mw_find_sysroot; mw_find_gcclib ;;
+esac
+# Only the conda drivers x86_64-w64-mingw32-{gcc,cc,cpp} honour ZIG_MINGW_SYSROOT (raw zig cc/c++
+# fall back to zig's bundled mingw). The driver takes headers, stdio and CRT from the m2w64
+# sysroot; <root> needs usr/include/_mingw.h and usr/lib/crt2.o. No -target for the driver.
+[ -z "${SYSROOT:-}" ] || export ZIG_MINGW_SYSROOT="$SYSROOT"
+# avoids ~300 __ubsan_handle_* refs that m2w64 does not provide
+cflags=(-fno-sanitize=undefined)
+# Expand GHC @response files (one arg per line, double-quoted, \\ \" \n escaped).
+# Unreadable file: keep @file as-is.
+exp=()
+for a in "${orig[@]}"; do
+  if [ "${a#@}" != "$a" ] && [ -r "${a#@}" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      line="${line#\"}"; line="${line%\"}"
+      line="${line//\\\\/$'\001'}"; line="${line//\\\"/\"}"; line="${line//\\n/$'\n'}"; line="${line//$'\001'/\\}"
+      exp+=("$line")
+    done < "${a#@}"
+  else
+    exp+=("$a")
+  fi
+done
+args=(); link=1; query=0; shared=0
+if [ "${#orig[@]}" -eq 1 ]; then
+  case "${orig[0]}" in --version|-v|-dumpversion|-dumpmachine) query=1 ;; esac
+fi
+n="${#exp[@]}"
+for ((i = 0; i < n; i++)); do
+  a="${exp[i]}"
+  case "$a" in
+    -Wl,--enable-auto-import|-Wl,--disable-auto-import) ;;
+    -Wl,-u,base_GHCziEventziThread_*|-Wl,-u,_base_GHCziEventziThread_*) ;;
+    -u)
+      case "${exp[i+1]:-}" in
+        base_GHCziEventziThread_*|_base_GHCziEventziThread_*) i=$((i+1)) ;;
+        *) args+=("$a") ;;
+      esac ;;
+    -Wl,--disable-high-entropy-va|-Wl,--no-high-entropy-va) ;;
+    -lucrt|-lmsvcrt)
+      if [ "$mode" = c++ ]; then :  # C++ only: raw zig links its own UCRT CRT
+      elif [ "$a" = -lmsvcrt ]; then args+=("-lucrt")  # the m2w64 sysroot CRT needs ucrt
+      else args+=("$a"); fi ;;
+    -lchkstk_ms|-fuse-ld=*) ;;
+    -Wl,--hash-size=*|-Wl,--hash-size,*|-Wl,--reduce-memory-overheads)
+      # the mingw driver drops these itself; raw zig (C++ only) rejects them
+      if [ "$mode" != c++ ]; then args+=("$a"); fi ;;
+    -Wl,--disable-dynamicbase) args+=("-Wl,--no-dynamicbase") ;;
+    -c|-S|-E|-M|-MM) link=0; args+=("$a") ;;
+    -shared) link=0; shared=1; args+=("$a") ;;
+    -r) link=0; args+=("$a") ;;
+    -print-*|-\#\#\#) query=1; args+=("$a") ;;
+    --target=*|-target=*) ;;
+    -target|--target) i=$((i+1)) ;;
+    *) args+=("$a") ;;
+  esac
+done
+# C++ only: sysroot mode refuses C++, so C++ goes through raw "zig c++ -target x86_64-windows-gnu"
+# with zig's bundled mingw (no -nostdinc: libc++ headers must stay reachable)
+if [ "$mode" = c++ ]; then
+  if [ "$query" = 1 ]; then
+    exec "$ZIG" c++ -target "$TRIPLE" "${args[@]}"
+  fi
+  post=()
+  if [ "$link" = 1 ]; then
+    post=("-Wl,--image-base=${WRAP_IMAGE_BASE:-0x10000}")
+    # shellcheck disable=SC2206
+    [ -n "${WRAP_EXE_EXTRA:-}" ] && post+=(${WRAP_EXE_EXTRA})
+    post+=(-L"$STUBS" -lmingw32_stubs -liob_compat)
+  fi
+  exec "$ZIG" c++ -target "$TRIPLE" -Wno-macro-redefined "${cflags[@]}" "${args[@]}" "${post[@]}"
+fi
+# C: conda mingw drivers
+if [ "$mode" = cpp ]; then
+  exec "$MINGW_CPP" "${cflags[@]}" "${args[@]}"
+fi
+if [ "$query" = 1 ]; then
+  exec "$MINGW_GCC" "${args[@]}"
+fi
+post=()
+if [ "$link" = 1 ] || [ "$shared" = 1 ]; then
+  post=(-L"$GCCLIB")
+fi
+if [ "$link" = 1 ]; then
+  post+=("-Wl,--image-base=${WRAP_IMAGE_BASE:-0x10000}")
+  # shellcheck disable=SC2206
+  [ -n "${WRAP_EXE_EXTRA:-}" ] && post+=(${WRAP_EXE_EXTRA})
+  post+=(-L"$STUBS" -liob_compat)
+fi
+exec "$MINGW_GCC" -Wno-macro-redefined "${cflags[@]}" "${args[@]}" "${post[@]}"
+EOF
+  } > "${cc_mw_bin}/.zigwrap"
+  chmod +x "${cc_mw_bin}/.zigwrap"
+  for t in gcc cc; do
+    printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/.zigwrap" cc "$@"\n' > "${cc_mw_bin}/${triple}-${t}"
+  done
+  for t in g++ c++; do
+    printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/.zigwrap" c++ "$@"\n' > "${cc_mw_bin}/${triple}-${t}"
+  done
+  printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/.zigwrap" cpp "$@"\n' > "${cc_mw_bin}/${triple}-cpp"
+}
+
+# Helpers sourced by every shipped wrapper. Nothing here names a build or install prefix:
+# the root (the env holding zig, GNU ld, windres, the m2w64 sysroot, libgcc) is found from the
+# wrapper's own location (<root>/lib/ghc-cross-compilers/<triple>/toolchain/bin), or from
+# GHC_MINGW_TOOLROOT (set by build.sh while it builds)
+cc_mingw_write_env_helpers() {
+  cat > "${cc_mw_bin}/.mingw-env.sh" <<'EOF'
+T=x86_64-w64-mingw32
+tc="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="${GHC_MINGW_TOOLROOT:-$(cd "$tc/../../../.." && pwd)}"
+# mw_find_exe VAR PATH...: set VAR to the first executable PATH, else fail with the list
+mw_find_exe() {
+  local var="$1" p
+  shift
+  for p in "$@"; do
+    if [ -x "$p" ]; then printf -v "$var" '%s' "$p"; return 0; fi
+  done
+  echo "ghc mingw toolchain: no $var found under $root (tried: $*); install the win-64 cross toolchain packages" >&2
+  exit 1
+}
+mw_find_sysroot() {
+  local d
+  for d in "$root/$T/sysroot" "$root/Library/$T/sysroot"; do
+    if [ -f "$d/usr/include/_mingw.h" ]; then SYSROOT="$d"; return 0; fi
+  done
+  echo "ghc mingw toolchain: no m2w64 sysroot under $root (m2w64-sysroot_win-64)" >&2
+  exit 1
+}
+mw_find_gcclib() {
+  local d
+  for d in "$root/lib/gcc/$T"/* "$root/Library/lib/gcc/$T"/*; do
+    if [ -f "$d/libgcc.a" ]; then GCCLIB="$d"; return 0; fi
+  done
+  echo "ghc mingw toolchain: no $T libgcc.a under $root/lib/gcc (libgcc-devel_win-64)" >&2
+  exit 1
+}
+EOF
+}
+
+# GNU ld (needs pe-bigobj), llvm binary tools and GNU windres (preprocessed by zig cc -E),
+# all resolved at run time through .mingw-env.sh
+cc_mingw_write_tool_wrappers() {
+  local t help
+  help="$("${cc_mw_ld}" --help)"
+  if [[ "${help}" != *pe-bigobj-x86-64* ]]; then
+    echo "build.sh: ${cc_mw_ld} lacks pe-bigobj-x86-64 support"
+    return 1
+  fi
+  cc_mingw_write_env_helpers
+  printf '#!/usr/bin/env bash\n. "$(dirname "$0")/.mingw-env.sh"\nmw_find_exe X "$root/bin/$T-ld" "$root/bin/$T-ld.bfd" "$root/$T/bin/ld"\nexec "$X" "$@"\n' \
+    > "${cc_mw_bin}/${triple}-ld"
+  for t in ar ranlib nm objdump objcopy strip dlltool; do
+    printf '#!/usr/bin/env bash\n. "$(dirname "$0")/.mingw-env.sh"\nmw_find_exe X "$root/bin/llvm-%s"\nexec "$X" "$@"\n' "${t}" \
+      > "${cc_mw_bin}/${triple}-${t}"
+  done
+  printf '#!/usr/bin/env bash\n. "$(dirname "$0")/.mingw-env.sh"\nmw_find_exe ZIG "$root/bin/zig" "$root"/bin/*-zig\nexec "$ZIG" cc -target x86_64-windows-gnu -E -xc -DRC_INVOKED "$@"\n' \
+    > "${cc_mw_bin}/zigcpp-rc"
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'EOF'
+. "$(dirname "$0")/.mingw-env.sh"
+mw_find_exe WR "$root/bin/$T-windres" "$root/$T/bin/windres"
+RCPP="$tc/bin/zigcpp-rc"
+args=()
+for a in "$@"; do
+  case "$a" in
+    --preprocessor=*) args+=("--preprocessor=$RCPP") ;;
+    --preprocessor-arg=*) ;;
+    *) args+=("$a") ;;
+  esac
+done
+exec "$WR" "${args[@]}"
+EOF
+  } > "${cc_mw_bin}/${triple}-windres"
+  chmod +x "${cc_mw_bin}"/*
+}
+
+# Target stub libs: ___chkstk_ms, UCRT timezone symbols, __iob_func
+cc_mingw_build_stub_libs() {
+  local s
+  for s in chkstk_ms mingw32_stubs iob_compat; do
+    "${cc_mw_bin}/${triple}-gcc" -c "${RECIPE_DIR}/support/${s}.c" -o "${cc_mw_stubs}/${s}.o"
+    rm -f "${cc_mw_stubs}/lib${s}.a"
+    "${cc_mw_bin}/${triple}-ar" rcs "${cc_mw_stubs}/lib${s}.a" "${cc_mw_stubs}/${s}.o"
+    rm -f "${cc_mw_stubs}/${s}.o"
+  done
+}
+
+# Static libffi for the target from the in-tree tarball, built with the target wrapper.
+# Installs into cc_mw_ffi; cc_mw_ffi_empty is the (empty) hadrian ffi-lib-dir.
+cc_mingw_build_static_ffi() {
+  local tb="" f src
+  for f in "${SRC_DIR}"/libffi-tarballs/libffi-*.tar.gz; do
+    if [[ -f "${f}" ]]; then tb="${f}"; break; fi
+  done
+  if [[ -z "${tb}" ]]; then
+    echo "build.sh: no libffi tarball in ${SRC_DIR}/libffi-tarballs"
+    return 1
+  fi
+  rm -rf "${cc_mw}/_ffi_build" "${cc_mw_ffi}" "${cc_mw_ffi_empty}"
+  mkdir -p "${cc_mw}/_ffi_build" "${cc_mw_ffi}" "${cc_mw_ffi_empty}"
+  python -I -c "import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])" "${tb}" "${cc_mw}/_ffi_build"
+  src="$(find "${cc_mw}/_ffi_build" -mindepth 1 -maxdepth 1 -type d -name 'libffi-*' | head -1)"
+  if [[ -z "${src}" ]]; then
+    echo "build.sh: libffi tarball has no libffi-* dir"
+    return 1
+  fi
+  (
+    cd "${src}" || exit 1
+    run_and_log cc-ffi-configure ./configure --host="${triple}" --build="${ghc_build}" \
+      --disable-shared --enable-static --prefix="${cc_mw_ffi}" \
+      CC="${cc_mw_bin}/${triple}-gcc" CFLAGS=-O2 LDFLAGS= CPPFLAGS= \
+      AR="${cc_mw_bin}/${triple}-ar" RANLIB="${cc_mw_bin}/${triple}-ranlib" \
+      NM="${cc_mw_bin}/${triple}-nm" STRIP="${cc_mw_bin}/${triple}-strip" \
+      OBJDUMP="${cc_mw_bin}/${triple}-objdump" DLLTOOL="${cc_mw_bin}/${triple}-dlltool" \
+      && run_and_log cc-ffi-make make -j"${hadrian_jobs}" \
+      && run_and_log cc-ffi-install make install
+  ) || return 1
+  if [[ ! -f "${cc_mw_ffi}/lib/libffi.a" || ! -f "${cc_mw_ffi}/include/ffi.h" ]]; then
+    echo "build.sh: libffi build produced no libffi.a/ffi.h in ${cc_mw_ffi}"
+    return 1
+  fi
+  # shipped with the stub libs: user programs link the static libffi the rts was built for
+  cp -f "${cc_mw_ffi}/lib/libffi.a" "${cc_mw_stubs}/libffi.a"
+}
+
+# The win-64 source patches, in the order of the `if: not unix` block of recipe.yaml, applied to
+# this target's copy of the source only (the native build keeps its selectors)
+cc_mingw_apply_patches() {
+  local p f
+  for p in \
+    fix-windows-consolehandler-labelthread \
+    fix-windows-pei386-format \
+    fix-hadrian-rts-gcc15-warnings \
+    force-system-gmp-windows \
+    w64-rtsflags-include-ThrIOManager.c \
+    w64-use-conda-toolchain-Builder.hs \
+    w64-utimbuf-struct-Internals.hs \
+    w64-allow-system-toolchain-BaseDir.hs \
+    w64-format-specifier-MMap.c \
+    w64-format-specifier-ReportMemoryMap.c \
+    w64-disable-pecoff-limit-SplitSections.hs \
+    fix-windows-ucrt-environ \
+    disable-testsuite-timeout-windows; do
+    f="${RECIPE_DIR}/patches/non-unix/${p}.patch"
+    if ! patch -p1 --forward --dry-run -d "${SRC_DIR}" -i "${f}"; then
+      echo "build.sh: win-64 patch does not apply: ${f}"
+      return 1
+    fi
+    patch -p1 --forward -d "${SRC_DIR}" -i "${f}"
+  done
+  if [[ -n "$(find "${SRC_DIR}" -name '*.rej' -print -quit)" ]]; then
+    echo "build.sh: rejects left by the win-64 patches"
+    return 1
+  fi
+}
+
+# Called from cc_setup_toolchain: sets ghc_build, ghc_target, the target flags, tools
+# (cc_setup_toolchain's local, by dynamic scope) and cc_tool_dir, and exports the target
+# tool, libffi and configure environment
+cc_mingw_setup_toolchain() {
+  cc_mw="${SRC_DIR}/_cc_mingw"
+  # The shipped toolchain: <cc_root>/toolchain/{bin,lib}; it is built in place and used from
+  # there during the build (its scripts find zig & co under GHC_MINGW_TOOLROOT)
+  cc_mw_tc="${cc_root}/toolchain"
+  cc_mw_bin="${cc_mw_tc}/bin"
+  cc_mw_stubs="${cc_mw_tc}/lib"
+  cc_mw_ffi="${cc_mw}/ffi"
+  cc_mw_ffi_empty="${cc_mw}/ffi_empty"
+  rm -rf "${cc_mw_tc}"
+  mkdir -p "${cc_mw_bin}" "${cc_mw_stubs}"
+  export GHC_MINGW_TOOLROOT="${BUILD_PREFIX}"
+  # zig wants a writable cache
+  export ZIG_GLOBAL_CACHE_DIR="${cc_mw}/zig-cache"
+  export ZIG_LOCAL_CACHE_DIR="${cc_mw}/zig-cache-local"
+
+  ghc_build="${build_triple%%-*}-unknown-linux-gnu"
+  cc_mingw_apply_patches
+  cc_mingw_locate
+  cc_mingw_write_cc_wrapper
+  cc_mingw_write_tool_wrappers
+  export PATH="${cc_mw_bin}:${PATH}"
+  cc_mingw_build_stub_libs
+  cc_mingw_build_static_ffi
+
+  # GHC's own name of the target: the bindist programs are prefixed with it
+  ghc_target="x86_64-unknown-mingw32"
+  # libffi is static: its headers must not say dllimport
+  target_cflags="-DFFI_STATIC_BUILD"
+  extra_cflags="-Wno-strict-prototypes"
+  extra_link=""
+  extra_ld=""
+  tools="AR:ar CC:gcc CXX:g++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib STRIP:strip"
+  cc_tool_dir="${cc_mw_bin}"
+  export MergeObjsCmd="${cc_mw_bin}/${triple}-ld"
+
+  # configure would find libc++ through zig and fail linking -lc++ against the m2w64 sysroot
+  export CXX_STD_LIB_LIBS="stdc++"
+  # Force autoconf cross mode: conftest executables are never run
+  export cross_compiling=yes
+  export CPP="${cc_mw_bin}/${triple}-gcc -E"
+  export ac_cv_prog_CPP="${CPP}"
+  export Windres="${cc_mw_bin}/${triple}-windres"
+  export ac_cv_path_Windres="${Windres}" ac_cv_prog_Windres="${Windres}"
+  export ac_cv_lib_ffi_ffi_call=yes ac_cv_use_system_libffi=yes UseSystemFfi=YES
+
+  CONFIGURE_ARGS+=(--with-system-libffi=yes
+    --with-ffi-includes="${cc_mw_ffi}/include" --with-ffi-libraries="${cc_mw_ffi_empty}")
+  # distro-toolchain makes configure honour the preset Windres
+  if grep -q -- 'distro-toolchain' configure; then
+    CONFIGURE_ARGS+=(--enable-distro-toolchain)
+  fi
+  # --build makes the library configure scripts (Cabal passes --host only) cross compile; the
+  # static libffi dir goes first on every target link (it is kept out of ffi-lib-dir, which
+  # hadrian does not stage-gate)
+  S1_LINK+=(
+    "*.*.cabal.configure.opts += --configure-option=--build=${ghc_build}"
+    "stage1.*.ghc.link.opts += -optl-L${cc_mw_stubs}"
+    "stage2.*.ghc.link.opts += -optl-L${cc_mw_stubs}"
+  )
+}
+
+# system.config / mk/config.h edits for the windows target (after ./configure)
+cc_mingw_patch_system_config() {
+  local d
+  set_system_config use-system-mingw YES
+  set_system_config windows-toolchain-autoconf NO
+  set_system_config use-system-ffi YES
+  set_system_config ffi-include-dir "${cc_mw_ffi}/include"
+  set_system_config ffi-lib-dir "${cc_mw_ffi_empty}"
+  set_system_config settings-windres-command "${cc_mw_bin}/${triple}-windres"
+  set_system_config windres "${cc_mw_bin}/${triple}-windres"
+  # FP_VISIBILITY_HIDDEN has no cache variable: disable the define in mk/config.h
+  perl -pi -e 's{^[ \t]*#[ \t]*define[ \t]+HAS_VISIBILITY_HIDDEN\b.*$}{/* #undef HAS_VISIBILITY_HIDDEN */}' "${SRC_DIR}/mk/config.h"
+  if grep -qE '^[ \t]*#[ \t]*define[ \t]+HAS_VISIBILITY_HIDDEN' "${SRC_DIR}/mk/config.h"; then
+    echo "build.sh: HAS_VISIBILITY_HIDDEN still defined in mk/config.h"
+    return 1
+  fi
+  # hadrian copies inplace/mingw into _build on this platform; the toolchain is external
+  for d in include lib bin share; do
+    mkdir -p "${SRC_DIR}/inplace/mingw/${d}"
+    : > "${SRC_DIR}/inplace/mingw/${d}/__placeholder__"
+  done
+}
+
+# The bindist settings name the build machine's tools and flags. Point every command at the
+# shipped wrapper through $topdir (the dir holding the settings file), drop host paths and
+# flags from the C/ld flag entries and add the PE link flags and the toolchain lib dir.
+cc_mingw_finalize_settings() {
+  local rel
+  cc_mingw_restore_llvm_tools "$1"
+  rel="$(realpath --relative-to="${cc_libdir}/lib" "${cc_mw_tc}")"
+  REL="${rel}" TC="${triple}" perl -pi -e 'BEGIN { %m = ("C compiler command" => "gcc", "Haskell CPP command" => "gcc", "CPP command" => "gcc", "JavaScript CPP command" => "gcc", "C-- CPP command" => "gcc", "C++ compiler command" => "g++", "ld command" => "ld", "Merge objects command" => "ld", "ar command" => "ar", "ranlib command" => "ranlib", "windres command" => "windres") } s#\("([^"]+)", "[^"]*"#exists $m{$1} ? "(\"$1\", \"\$topdir/$ENV{REL}/bin/$ENV{TC}-$m{$1}\"" : $&#e' "$1"
+  # no host -I/-L/--sysroot/--target and no build or install prefix in the flags
+  BP="${BUILD_PREFIX}" PP="${PREFIX}" perl -pi -e 's#(\("(?:C compiler flags|C\+\+ compiler flags|C compiler link flags)", ")([^"]*)#$1 . join(" ", grep { index($_, $ENV{BP}) < 0 && index($_, $ENV{PP}) < 0 && !/^--(?:target|sysroot)=/ } split(" ", $2))#e' "$1"
+  # PE link flags as on the native win-64 lane; the stub libs and libffi.a are in toolchain/lib
+  REL="${rel}" perl -pi -e 's#(\("C compiler link flags", ")#$1-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/$ENV{REL}/lib #' "$1"
+  if grep -qF "${cc_mw_tc}" "$1"; then
+    echo "build.sh: toolchain install path left in $1"
+    return 1
+  fi
+}
+
 cc_patch_system_config() {
   patch_system_config_base
   if [[ "${target_platform}" == osx-* ]]; then
@@ -1425,6 +1871,9 @@ cc_patch_system_config() {
     set_system_config system-ar "${AR_STAGE0}"
   fi
   patch_system_config_target_tools
+  if cc_is_mingw; then
+    cc_mingw_patch_system_config
+  fi
   # stage0 is the shipped host compiler: host flags and host libraries in PREFIX
   set_system_config conf-cc-args-stage0 "${stage0_cflags} ${host_cflags}"
   set_system_config conf-gcc-linker-args-stage0 "${stage0_cflags} ${host_ldflags}${host_link_extra:+ ${host_link_extra}}"
@@ -1441,7 +1890,12 @@ cc_build_stage1() {
   build_stage1_lib_ghc
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   build_extra_libs_dyn stage1 --freeze1
-  hadrian_run hadrian-binary-dist binary-dist --freeze1
+  if cc_is_mingw; then
+    # hadrian's binary-dist refuses Windows targets; binary-dist-dir makes the same bindist dir
+    hadrian_run hadrian-binary-dist-dir binary-dist-dir --freeze1
+  else
+    hadrian_run hadrian-binary-dist binary-dist --freeze1
+  fi
 }
 
 # ghc_target is dotless here, so the installed names are not mangled and
@@ -1634,6 +2088,9 @@ cc_finalize_settings() {
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "${settings_file}"
+  fi
+  if cc_is_mingw; then
+    cc_mingw_finalize_settings "${settings_file}"
   fi
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"

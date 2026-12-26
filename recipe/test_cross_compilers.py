@@ -8,7 +8,9 @@ import sys
 PREFIX = os.environ["PREFIX"]
 BIN = os.path.join(PREFIX, "bin")
 REQUIRE_RUN = os.environ.get("GHC_CROSS_TEST_REQUIRE_RUN") == "1"
-VERSION = "9.8.4"
+VERSION = os.environ.get("GHC_VERSION")
+if not VERSION:
+    sys.exit("FAIL setup: GHC_VERSION is not set (recipe.yaml test env)")
 FAILED = []
 
 # triplet -> (target arch in ghc --info, qemu binfmt arch)
@@ -17,6 +19,8 @@ if sys.platform.startswith("linux") and platform.machine() == "x86_64":
     TARGETS = {
         "aarch64-conda-linux-gnu": ("aarch64", "aarch64"),
         "powerpc64le-conda-linux-gnu": ("powerpc64le", "ppc64le"),
+        # PE32+ output, never run here (no qemu arch: compile and header check only)
+        "x86_64-w64-mingw32": ("x86_64", None),
     }
 elif sys.platform == "darwin" and platform.machine() == "arm64":
     NATIVE = "aarch64"
@@ -100,8 +104,25 @@ def read_header(path):
         return handle.read(32)
 
 
+def check_pe(path):
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if data[:2] != b"MZ":
+        raise RuntimeError("no MZ header")
+    pe_off = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe_off:pe_off + 4] != b"PE\0\0":
+        raise RuntimeError("no PE signature at %#x" % pe_off)
+    machine = struct.unpack_from("<H", data, pe_off + 4)[0]
+    opt_magic = struct.unpack_from("<H", data, pe_off + 24)[0]
+    if machine != 0x8664 or opt_magic != 0x20B:
+        raise RuntimeError("PE machine %#x optional magic %#x, expected 0x8664/0x20b" % (machine, opt_magic))
+    return "PE32+ x86_64"
+
+
 def check_header(path, arch):
     head = read_header(path)
+    if head[:2] == b"MZ":
+        return check_pe(path)
     if head[:4] == b"\x7fELF":
         if head[4] != 2 or head[5] != 1:
             raise RuntimeError("not 64-bit little-endian ELF")
@@ -139,8 +160,15 @@ def check_hello(triplet, arch, qarch):
     with open("Hello.hs", "w") as handle:
         handle.write('main :: IO ()\nmain = putStrLn "%s"\n' % hello)
     exe = "hello-" + arch
-    run([ghc, "Hello.hs", "-o", exe])
+    if qarch is None:
+        exe = "hello-%s.exe" % triplet
+    # the shipped toolchain must resolve everything from the installed prefix, not a build tree
+    env = {k: v for k, v in os.environ.items() if k != "GHC_MINGW_TOOLROOT"}
+    run([ghc, "Hello.hs", "-o", exe], env=env)
     check("%s header" % triplet, lambda: check_header(exe, arch))
+    if qarch is None:
+        print("SKIP run: %s output is not run" % triplet)
+        return
     ok, why = emulation(qarch)
     if not ok:
         if REQUIRE_RUN:
