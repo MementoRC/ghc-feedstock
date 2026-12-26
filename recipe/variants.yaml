@@ -14,7 +14,12 @@ c_compiler_version:
 # Build the extra stage1 cross-compilers (linux-64 -> aarch64/ppc64le, osx-arm64 -> osx-64).
 # Off by default: they roughly double linux_64 CI time.
 ghc_cross_compilers:
-  - false
+  # TEMP: fork CI for the win-64 cross target
+  - true
+
+# TEMP: zig_dev until zig main gnu mode lands
+channel_sources:
+  - conda-forge/label/zig_dev,conda-forge
 
 cxx_compiler:
   - if: unix

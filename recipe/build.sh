@@ -327,7 +327,8 @@ init_config() {
   echo "Stage1 cross compilers enabled: ${GHC_CROSS_COMPILERS:-0}"
   if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
-      cc_targets=(linux-aarch64 linux-ppc64le win-64)
+      # TEMP: fork CI, win-64 cross only; drop before PR
+      cc_targets=(win-64)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then
       cc_targets=(osx-64)
     fi
