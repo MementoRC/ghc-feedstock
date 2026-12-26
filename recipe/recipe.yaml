@@ -16,7 +16,7 @@ context:
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
   cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
   # win-64 stage1 cross target (linux-64 lane): the one place the zig pin lives
-  zig_win_spec: "zig_win-64 0.18.0 gnu_*_17086"
+  zig_win_spec: "zig_win-64 0.18.0.* gnu_*_17086"
   qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
