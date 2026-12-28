@@ -17,10 +17,6 @@ ghc_cross_compilers:
   # TEMP: fork CI for the win-64 cross target
   - true
 
-# TEMP: zig_dev until zig main gnu mode lands
-channel_sources:
-  - conda-forge/label/zig_dev,conda-forge
-
 cxx_compiler:
   - if: unix
     then: clangxx
