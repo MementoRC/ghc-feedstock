@@ -207,6 +207,14 @@ requirements:
         - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
         - ld64_osx-64 >=711
         - cctools_osx-64 >=986
+  # win-64 cross toolchain run_exports, never valid in a unix host
+  # (unix only: a native win-64 build needs the ucrt run_export)
+  ignore_run_exports:
+    by_name:
+      - if: unix
+        then:
+          - ucrt
+          - libwinpthread
 
 tests:
   # activate.d script: .sh on unix, .bat on win
