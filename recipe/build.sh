@@ -124,6 +124,18 @@ run_and_log() {
     { grep -n -A6 -E 'error:' "${log}" | head -n 200; } || true
     echo "---- tail -n 200 ----"
     tail -n 200 "${log}" || true
+    echo "---- config.log / HsUnixConfig.h probe (max 10 files) ----"
+    {
+      local cl hh
+      while IFS= read -r cl; do
+        echo "== ${cl}"
+        grep -nE 'checking for (pwd\.h|struct passwd\.pw_gecos)|^(CC|CPP|ac_cv_prog_CPP|build|host|cross_compiling)=' "${cl}" 2>/dev/null | head -n 20 || true
+      done < <(find "${SRC_DIR}/_build" -name config.log 2>/dev/null | sort | head -n 10) || true
+      while IFS= read -r hh; do
+        echo "== ${hh}"
+        grep -nE 'PWD|GECOS|PASSWD' "${hh}" 2>/dev/null | head -n 20 || true
+      done < <(find "${SRC_DIR}/_build" -name HsUnixConfig.h 2>/dev/null | sort) || true
+    } 2>/dev/null || true
     set -x
     return "${rc}"
   fi
@@ -1328,6 +1340,10 @@ build_cross_compiler() {
 
   cc_setup_toolchain "${cc_platform}"
   cross_configure
+  # the target settings were for ./configure only; stage0 library configures must not see them
+  if cc_is_mingw; then
+    unset cross_compiling CPP ac_cv_prog_CPP Windres ac_cv_path_Windres ac_cv_prog_Windres ac_cv_lib_ffi_ffi_call ac_cv_use_system_libffi UseSystemFfi
+  fi
   cc_patch_system_config
   cross_build_hadrian
   cc_build_stage1
@@ -1814,14 +1830,24 @@ cc_mingw_setup_toolchain() {
   if grep -q -- 'distro-toolchain' configure; then
     CONFIGURE_ARGS+=(--enable-distro-toolchain)
   fi
-  # --build makes the library configure scripts (Cabal passes --host only) cross compile; the
-  # static libffi dir goes first on every target link (it is kept out of ffi-lib-dir, which
-  # hadrian does not stage-gate)
-  S1_LINK+=(
-    "*.*.cabal.configure.opts += --configure-option=--build=${ghc_build}"
-    "stage1.*.ghc.link.opts += -optl-L${cc_mw_stubs}"
-    "stage2.*.ghc.link.opts += -optl-L${cc_mw_stubs}"
-  )
+  # --build makes the target library configure scripts (Cabal passes --host only) cross
+  # compile (so cross_compiling is not passed); stage0 must not get it. The preset cache
+  # variables go to the target libraries only (the env copies above are unset after ./configure;
+  # hadrian splits values on spaces, so CPP is the no-space ${triple}-cpp wrapper). The static
+  # libffi dir goes first on every target link (it is kept out of ffi-lib-dir, which hadrian
+  # does not stage-gate)
+  local st cv
+  for st in stage1 stage2; do
+    S1_LINK+=(
+      "${st}.*.cabal.configure.opts += --configure-option=--build=${ghc_build}"
+      "${st}.*.ghc.link.opts += -optl-L${cc_mw_stubs}"
+    )
+    for cv in "CPP=${cc_mw_bin}/${triple}-cpp" "ac_cv_prog_CPP=${cc_mw_bin}/${triple}-cpp" \
+      "ac_cv_path_Windres=${Windres}" "ac_cv_prog_Windres=${Windres}" \
+      ac_cv_lib_ffi_ffi_call=yes ac_cv_use_system_libffi=yes; do
+      S1_LINK+=("${st}.*.cabal.configure.opts += --configure-option=${cv}")
+    done
+  done
 }
 
 # system.config / mk/config.h edits for the windows target (after ./configure)
