@@ -1,0 +1,13 @@
+diff -ruN -x build_artifacts -x output -x .pixi -x .git -x '*.orig' -x '*.rej' a/hadrian/src/Settings/Builders/Cabal.hs b/hadrian/src/Settings/Builders/Cabal.hs
+--- a/hadrian/src/Settings/Builders/Cabal.hs	2025-09-10 11:02:37.000000000 -0500
++++ b/hadrian/src/Settings/Builders/Cabal.hs	2026-12-31 21:19:21.695039197 -0600
+@@ -202,7 +202,8 @@
+         , conf "--with-gmp-libraries"     $ arg =<< getSetting GmpLibDir
+         , conf "--with-curses-libraries"  $ arg =<< getSetting CursesLibDir
+         -- ROMES:TODO: how is the Host set to TargetPlatformFull? That would be the target
+-        , conf "--host"                   $ arg =<< getSetting TargetPlatformFull
++        -- conda-forge: stage0 libraries are built for the build machine, not the target
++        , notStage0 ? (conf "--host"      $ arg =<< getSetting TargetPlatformFull)
+         , conf "--with-cc" $ arg =<< getBuilderPath . (Cc CompileC) =<< getStage
+         , ghcVersionH
+         ]

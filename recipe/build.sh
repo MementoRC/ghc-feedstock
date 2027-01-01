@@ -1329,6 +1329,7 @@ build_cross_compiler() {
   restore_pristine_env
   cp -p "${pristine_bootstrap_settings}" "${bootstrap_settings}"
   local cc_src="${cc_work_root}/_cc_${cc_platform}"
+  local native_src="${cc_work_root}"
   rm -rf "${cc_src}"
   cp -a "${pristine_dir}" "${cc_src}"
   export SRC_DIR="${cc_src}"
@@ -1345,6 +1346,9 @@ build_cross_compiler() {
     unset cross_compiling CPP ac_cv_prog_CPP Windres ac_cv_path_Windres ac_cv_prog_Windres ac_cv_lib_ffi_ffi_call ac_cv_use_system_libffi UseSystemFfi
   fi
   cc_patch_system_config
+  if cc_is_mingw; then
+    cc_mingw_stage0_host_target "${native_src}" || return 1
+  fi
   cross_build_hadrian
   cc_build_stage1
   cc_install_bindist
@@ -1761,7 +1765,8 @@ cc_mingw_apply_patches() {
     w64-format-specifier-ReportMemoryMap.c \
     w64-disable-pecoff-limit-SplitSections.hs \
     fix-windows-ucrt-environ \
-    disable-testsuite-timeout-windows; do
+    disable-testsuite-timeout-windows \
+    hadrian-stage0-no-target-host; do
     f="${RECIPE_DIR}/patches/non-unix/${p}.patch"
     if ! patch -p1 --forward --dry-run -d "${SRC_DIR}" -i "${f}"; then
       echo "build.sh: win-64 patch does not apply: ${f}"
@@ -1871,6 +1876,20 @@ cc_mingw_patch_system_config() {
     mkdir -p "${SRC_DIR}/inplace/mingw/${d}"
     : > "${SRC_DIR}/inplace/mingw/${d}/__placeholder__"
   done
+}
+
+# stage0 runs on the build machine: take the native tree's stage0 toolchain (configure wrote the mingw CC here)
+cc_mingw_stage0_host_target() {
+  local native_src="$1"
+  local cfg="${SRC_DIR}/hadrian/cfg"
+  if [[ ! -f "${native_src}/hadrian/cfg/default.host.target" ]]; then
+    echo "build.sh: native default.host.target missing"
+    return 1
+  fi
+  cp -p "${cfg}/default.host.target" "${cfg}/default.host.target.cross-orig"
+  cp -p "${native_src}/hadrian/cfg/default.host.target" "${cfg}/default.host.target"
+  grep -nE 'prgPath' "${cfg}/default.host.target.cross-orig" || true
+  grep -nE 'prgPath' "${cfg}/default.host.target" || true
 }
 
 # The bindist settings name the build machine's tools and flags. Point every command at the
