@@ -124,13 +124,13 @@ run_and_log() {
     { grep -n -A6 -E 'error:' "${log}" | head -n 200; } || true
     echo "---- tail -n 200 ----"
     tail -n 200 "${log}" || true
-    echo "---- config.log / HsUnixConfig.h probe (max 10 files) ----"
+    echo "---- config.log / HsUnixConfig.h probe (max 16 files) ----"
     {
       local cl hh
       while IFS= read -r cl; do
         echo "== ${cl}"
         grep -nE 'checking for (pwd\.h|struct passwd\.pw_gecos)|^(CC|CPP|ac_cv_prog_CPP|build|host|cross_compiling)=' "${cl}" 2>/dev/null | head -n 20 || true
-      done < <(find "${SRC_DIR}/_build" -name config.log 2>/dev/null | sort | head -n 10) || true
+      done < <(find "${SRC_DIR}/_build" -name config.log 2>/dev/null | sort | head -n 16) || true
       while IFS= read -r hh; do
         echo "== ${hh}"
         grep -nE 'PWD|GECOS|PASSWD' "${hh}" 2>/dev/null | head -n 20 || true
@@ -1329,7 +1329,6 @@ build_cross_compiler() {
   restore_pristine_env
   cp -p "${pristine_bootstrap_settings}" "${bootstrap_settings}"
   local cc_src="${cc_work_root}/_cc_${cc_platform}"
-  local native_src="${cc_work_root}"
   rm -rf "${cc_src}"
   cp -a "${pristine_dir}" "${cc_src}"
   export SRC_DIR="${cc_src}"
@@ -1346,8 +1345,9 @@ build_cross_compiler() {
     unset cross_compiling CPP ac_cv_prog_CPP Windres ac_cv_path_Windres ac_cv_prog_Windres ac_cv_lib_ffi_ffi_call ac_cv_use_system_libffi UseSystemFfi
   fi
   cc_patch_system_config
+  # after system.config is written from the target tools, before any hadrian call
   if cc_is_mingw; then
-    cc_mingw_stage0_host_target "${native_src}" || return 1
+    cc_mingw_split_stage_tools || return 1
   fi
   cross_build_hadrian
   cc_build_stage1
@@ -1878,18 +1878,38 @@ cc_mingw_patch_system_config() {
   done
 }
 
-# stage0 runs on the build machine: take the native tree's stage0 toolchain (configure wrote the mingw CC here)
-cc_mingw_stage0_host_target() {
-  local native_src="$1"
-  local cfg="${SRC_DIR}/hadrian/cfg"
-  if [[ ! -f "${native_src}/hadrian/cfg/default.host.target" ]]; then
-    echo "build.sh: native default.host.target missing"
-    return 1
-  fi
-  cp -p "${cfg}/default.host.target" "${cfg}/default.host.target.cross-orig"
-  cp -p "${native_src}/hadrian/cfg/default.host.target" "${cfg}/default.host.target"
-  grep -nE 'prgPath' "${cfg}/default.host.target.cross-orig" || true
-  grep -nE 'prgPath' "${cfg}/default.host.target" || true
+# Autoconf ignores hadrian's --with-cc, so library configures read the tools from the
+# environment, which still holds the mingw ones. Pin them (as configure options) to the
+# stage1/2 target libraries and give stage0 (build machine) its own tools. CFLAGS & co need
+# no change: cross_build_hadrian resets them to the stage0 flags.
+cc_mingw_split_stage_tools() {
+  local name val new st
+  for name in AR CC CXX LD NM OBJDUMP RANLIB STRIP; do
+    val="${!name:-}"
+    [[ -n "${val}" ]] || continue
+    if [[ "${val}" == *" "* ]]; then
+      echo "build.sh: mingw tool ${name} has a space"
+      return 1
+    fi
+    for st in stage1 stage2; do
+      S1_LINK+=("${st}.*.cabal.configure.opts += --configure-option=${name}=${val}")
+    done
+    case "${name}" in
+      CC) new="${CC_STAGE0}" ;;
+      CXX) new="${BUILD_PREFIX}/bin/${build_triple}-clang++" ;;
+      AR) new="${AR_STAGE0}" ;;
+      LD) new="${LD_STAGE0}" ;;
+      *) new="${BUILD_PREFIX}/bin/${build_triple}-${name,,}" ;;
+    esac
+    if [[ -n "${new}" ]] && command -v "${new}" >/dev/null 2>&1; then
+      export "${name}=${new}"
+    else
+      unset "${name}"
+      new="(unset)"
+    fi
+    unset "ac_cv_prog_${name}" "ac_cv_path_${name}"
+    echo "build.sh: stage0 ${name}=${new} ; stage1/2 ${name}=${val}"
+  done
 }
 
 # The bindist settings name the build machine's tools and flags. Point every command at the
