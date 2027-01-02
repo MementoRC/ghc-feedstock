@@ -828,7 +828,7 @@ build_boot_libs_all_ways() {
     dir="_build/${stage}/libraries/${pkg}/build"
     targets+=("${dir}/libHS${pkg}-${ver}-inplace.a")
     # the win flavour is vanilla only: no profiling, no dynamic
-    if is_unix; then
+    if is_unix && ! cc_is_mingw; then
       targets+=(
         "${dir}/libHS${pkg}-${ver}-inplace_p.a"
         "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
@@ -1381,6 +1381,11 @@ cc_setup_toolchain() {
 
   # No target libraries: native bignum, bundled libffi, no curses/iconv/gmp paths
   HADRIAN_FLAGS+=(--bignum=native)
+  # win-64 target: same vanilla-only flavour as the native win lane
+  if cc_is_mingw; then
+    FLAVOUR="${GHC_FLAVOUR:-perf+no_profiled_libs}"
+    HADRIAN_FLAGS[0]="--flavour=${FLAVOUR}"
+  fi
   CONFIGURE_ARGS=(--prefix="${cc_root}")
   # The merge-objects tool is the target's
   export MergeObjsCmd="${BUILD_PREFIX}/bin/${triple}-ld"
@@ -1544,7 +1549,7 @@ for a in "${orig[@]}"; do
     exp+=("$a")
   fi
 done
-args=(); link=1; query=0; shared=0
+args=(); link=1; query=0; shared=0; asm=0
 if [ "${#orig[@]}" -eq 1 ]; then
   case "${orig[0]}" in --version|-v|-dumpversion|-dumpmachine) query=1 ;; esac
 fi
@@ -1569,7 +1574,8 @@ for ((i = 0; i < n; i++)); do
       # the mingw driver drops these itself; raw zig (C++ only) rejects them
       if [ "$mode" != c++ ]; then args+=("$a"); fi ;;
     -Wl,--disable-dynamicbase) args+=("-Wl,--no-dynamicbase") ;;
-    -c|-S|-E|-M|-MM) link=0; args+=("$a") ;;
+    -S) link=0; asm=1; args+=("$a") ;;
+    -c|-E|-M|-MM) link=0; args+=("$a") ;;
     -shared) link=0; shared=1; args+=("$a") ;;
     -r) link=0; args+=("$a") ;;
     -print-*|-\#\#\#) query=1; args+=("$a") ;;
@@ -1578,6 +1584,8 @@ for ((i = 0; i < n; i++)); do
     *) args+=("$a") ;;
   esac
 done
+# -S output is parsed by hsc2hs --via-asm: no CodeView debug directives
+[ "$asm" = 1 ] && args+=(-g0)
 # C++ only: sysroot mode refuses C++, so C++ goes through raw "zig c++ -target x86_64-windows-gnu"
 # with zig's bundled mingw (no -nostdinc: libc++ headers must stay reachable)
 if [ "$mode" = c++ ]; then
